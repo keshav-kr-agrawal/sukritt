@@ -1,0 +1,211 @@
+"use client";
+
+import { useState, useEffect, useRef, useCallback } from "react";
+import { useRouter } from "next/navigation";
+import ChatLayout from "@/components/ChatLayout"; 
+import { FaPaperPlane, FaUserMd, FaSpinner, FaCircle } from 'react-icons/fa';
+
+export default function StudentChatPage() {
+    const router = useRouter();
+    const [user, setUser] = useState(null);
+    const [instituteName, setInstituteName] = useState('Loading...');
+    const [activeTab, setActiveTab] = useState('AI'); 
+    
+    const [counselors, setCounselors] = useState([]);
+    const [activeSession, setActiveSession] = useState(null);
+    const [messages, setMessages] = useState([]);
+    const [messageInput, setMessageInput] = useState('');
+    const [isSending, setIsSending] = useState(false);
+    
+    const chatEndRef = useRef(null);
+
+    // 1. Auth & Load Data
+    useEffect(() => {
+        const storedUser = localStorage.getItem("studentUser");
+        if (storedUser) {
+            const u = JSON.parse(storedUser);
+            // Ensure we have a valid ID to send
+            if (!u._id && u.usn) u._id = u.usn; // Use USN if DB ID is missing
+            
+            if (!u._id) {
+                console.error("Invalid User Data found. Logging out.");
+                localStorage.removeItem("studentUser");
+                router.push("/student/login");
+                return;
+            }
+
+            setUser(u);
+            setInstituteName(u.instituteName || "Campus Portal");
+
+            if (u.instituteId) {
+                fetch(`/api/institute/counselors?instituteId=${u.instituteId}`)
+                    .then(res => res.json())
+                    .then(data => {
+                        console.log("Loaded Counselors:", data.counselors); // Debug Log
+                        setCounselors(data.counselors || []);
+                    })
+                    .catch(err => console.error("Counselor load error:", err));
+            }
+        } else {
+            router.push("/student/login"); 
+        }
+    }, [router]);
+
+    // 2. Fetch Messages
+    const fetchMessages = useCallback(async (sessionId) => {
+        if (!sessionId) return;
+        try {
+            const res = await fetch(`/api/chat/messages?sessionId=${sessionId}`);
+            if (res.ok) {
+                const data = await res.json();
+                setMessages(data.messages);
+            }
+        } catch (err) { console.error(err); }
+    }, []);
+
+    // 3. Polling
+    useEffect(() => {
+        if (!activeSession) return;
+        fetchMessages(activeSession._id);
+        const interval = setInterval(() => fetchMessages(activeSession._id), 3000);
+        return () => clearInterval(interval);
+    }, [activeSession, fetchMessages]);
+
+    // 4. Scroll
+    useEffect(() => {
+        chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
+    }, [messages, activeTab]);
+
+    // 5. Start Chat (DEBUGGED)
+    const handleStartChat = async (targetCounselor) => {
+        const cId = targetCounselor._id || targetCounselor.id; // Handle both ID formats
+        const myId = user._id || user.usn;
+
+        // DEBUG LOG: Check your browser console if this fails!
+        console.log("Attempting Chat Start...");
+        console.log("My ID:", myId);
+        console.log("Target ID:", cId);
+
+        if (!myId || !cId) {
+            alert("Error: Missing ID. Please Logout and Login again.");
+            return;
+        }
+
+        try {
+            const res = await fetch('/api/chat/session', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ 
+                    starterId: myId, 
+                    counselorId: cId 
+                }),
+            });
+
+            const data = await res.json();
+            if (res.ok) {
+                setActiveSession(data.session);
+                fetchMessages(data.session._id);
+            } else {
+                console.error("Server Error:", data);
+                alert("Connection failed: " + (data.message || "Unknown Error"));
+            }
+        } catch (err) { console.error("Start chat error", err); }
+    };
+
+    // 6. Send Message
+    const sendMessage = async (e) => {
+        e.preventDefault();
+        if (!messageInput.trim()) return;
+        setIsSending(true);
+        try {
+            if (activeTab === 'COUNSELOR' && activeSession) {
+                const res = await fetch('/api/chat/send-message', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ 
+                        sessionId: activeSession._id, 
+                        senderId: user._id || user.usn, 
+                        content: messageInput 
+                    }),
+                });
+                if (res.ok) {
+                    setMessageInput('');
+                    fetchMessages(activeSession._id); 
+                }
+            } else if (activeTab === 'AI') {
+                alert("AI Chat is currently in demo mode.");
+                setMessageInput('');
+            }
+        } catch (err) { console.error(err); }
+        finally { setIsSending(false); }
+    };
+
+    const handleLogout = () => {
+        localStorage.removeItem("studentUser");
+        router.push("/");
+    };
+
+    if (!user) return <div className="p-10 text-center text-blue-600 font-bold animate-pulse">Loading...</div>;
+
+    return (
+        <ChatLayout role="student" user={user} instituteId={user.instituteId} instituteName={instituteName} onLogout={handleLogout} activeTab={activeTab} setActiveTab={setActiveTab}>
+            
+            {activeTab === 'AI' && (
+                <div className="flex flex-col h-full bg-white/50 p-6">
+                    <h4 className="text-xl font-bold text-gray-800 mb-4">AI Wellness Companion</h4>
+                    <div className="flex-grow bg-blue-50 rounded-xl border border-blue-100 p-6 text-blue-800">
+                        Hello {user.name}. I am here to listen. How are you feeling today?
+                    </div>
+                </div>
+            )}
+
+            {activeTab === 'COUNSELOR' && (
+                <div className="flex h-full bg-white m-4 rounded-2xl shadow-sm border border-gray-200 overflow-hidden">
+                    <div className="w-72 bg-gray-50 border-r border-gray-200 p-4 overflow-y-auto">
+                        <h3 className="text-xs font-bold text-gray-400 uppercase mb-3 tracking-wider">Available Counselors</h3>
+                        {counselors.map(c => (
+                            <button 
+                                key={c._id || c.id} 
+                                onClick={() => handleStartChat(c)}
+                                className={`w-full text-left p-3 rounded-xl mb-2 text-sm transition-all border ${activeSession?.counselorId === (c._id || c.id) ? 'bg-white border-blue-400 shadow-md ring-1 ring-blue-50 font-bold text-blue-700' : 'bg-white border-gray-200 text-gray-600 hover:bg-gray-100'}`}
+                            >
+                                <div className="flex items-center gap-3">
+                                    <div className="w-8 h-8 rounded-full bg-blue-100 flex items-center justify-center text-blue-600"><FaUserMd /></div>
+                                    <div><div className="font-bold">{c.name}</div><div className="text-[10px] text-green-500 flex items-center gap-1"><FaCircle size={6}/> Online</div></div>
+                                </div>
+                            </button>
+                        ))}
+                    </div>
+
+                    <div className="flex-1 flex flex-col bg-white">
+                        {activeSession ? (
+                            <>
+                                <header className="p-4 border-b border-gray-100 bg-gray-50 flex justify-between items-center">
+                                    <h3 className="font-bold text-gray-700 flex items-center gap-2"><FaUserMd className="text-blue-500"/> Dr. Session</h3>
+                                    <span className="text-xs bg-green-100 text-green-700 px-2 py-1 rounded font-bold">Live</span>
+                                </header>
+                                <div className="flex-1 overflow-y-auto p-6 space-y-4 bg-gray-50">
+                                    {messages.map(m => (
+                                        <div key={m._id} className={`flex ${m.senderId === (user._id || user.usn) ? 'justify-end' : 'justify-start'}`}>
+                                            <div className={`max-w-[75%] p-3.5 rounded-2xl text-sm shadow-sm ${m.senderId === (user._id || user.usn) ? 'bg-blue-600 text-white rounded-br-none' : 'bg-white border border-gray-200 text-gray-700 rounded-tl-none'}`}>{m.content}</div>
+                                        </div>
+                                    ))}
+                                    <div ref={chatEndRef} />
+                                </div>
+                                <form onSubmit={sendMessage} className="p-4 bg-white border-t border-gray-100 flex gap-3">
+                                    <input value={messageInput} onChange={e => setMessageInput(e.target.value)} className="flex-1 border p-3.5 rounded-xl outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 bg-gray-50" placeholder="Type message..." disabled={isSending}/>
+                                    <button className="bg-blue-600 text-white px-6 rounded-xl font-bold hover:bg-blue-700 disabled:opacity-50" disabled={!messageInput.trim() || isSending}><FaPaperPlane/></button>
+                                </form>
+                            </>
+                        ) : (
+                            <div className="flex-1 flex flex-col items-center justify-center text-gray-300">
+                                <FaUserMd size={48} className="mb-4 opacity-20"/>
+                                <p>Select a counselor to start.</p>
+                            </div>
+                        )}
+                    </div>
+                </div>
+            )}
+        </ChatLayout>
+    );
+}
