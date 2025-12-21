@@ -23,17 +23,22 @@ export default function StudentChatPage() {
     useEffect(() => {
         const storedUser = localStorage.getItem("studentUser");
         if (storedUser) {
+            console.log("RAW LOCAL STORAGE USER:", storedUser); // DEBUG LOG
             const u = JSON.parse(storedUser);
-            // Ensure we have a valid ID to send
-            if (!u._id && u.usn) u._id = u.usn; // Use USN if DB ID is missing
             
-            if (!u._id) {
-                console.error("Invalid User Data found. Logging out.");
+            // NORMALIZATION: Try to find a valid ID
+            const validId = u._id || u.usn || u.id || u.userId;
+            
+            if (!validId) {
+                console.error("NO VALID ID FOUND IN USER OBJECT:", u);
+                alert("Login Error: Your account has no ID. Please register again.");
                 localStorage.removeItem("studentUser");
                 router.push("/student/login");
                 return;
             }
 
+            // Force the ID into the object so we can use it easily later
+            u._id = validId;
             setUser(u);
             setInstituteName(u.instituteName || "Campus Portal");
 
@@ -41,7 +46,7 @@ export default function StudentChatPage() {
                 fetch(`/api/institute/counselors?instituteId=${u.instituteId}`)
                     .then(res => res.json())
                     .then(data => {
-                        console.log("Loaded Counselors:", data.counselors); // Debug Log
+                        console.log("API COUNSELORS RECEIVED:", data); // DEBUG LOG
                         setCounselors(data.counselors || []);
                     })
                     .catch(err => console.error("Counselor load error:", err));
@@ -76,18 +81,24 @@ export default function StudentChatPage() {
         chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
     }, [messages, activeTab]);
 
-    // 5. Start Chat (DEBUGGED)
+    // 5. Start Chat (AGGRESSIVE DEBUGGING)
     const handleStartChat = async (targetCounselor) => {
-        const cId = targetCounselor._id || targetCounselor.id; // Handle both ID formats
-        const myId = user._id || user.usn;
+        console.log("CLICKED COUNSELOR OBJECT:", targetCounselor); // DEBUG LOG
 
-        // DEBUG LOG: Check your browser console if this fails!
-        console.log("Attempting Chat Start...");
-        console.log("My ID:", myId);
-        console.log("Target ID:", cId);
+        // 1. Get My ID
+        const myId = user._id || user.usn || user.id;
 
-        if (!myId || !cId) {
-            alert("Error: Missing ID. Please Logout and Login again.");
+        // 2. Get Target ID
+        const targetId = targetCounselor._id || targetCounselor.id || targetCounselor.userId;
+
+        console.log("FINAL EXTRACTED IDs -> MyID:", myId, " | TargetID:", targetId);
+
+        if (!myId) {
+            alert("Error: I don't know who YOU are. Please Logout/Login.");
+            return;
+        }
+        if (!targetId) {
+            alert("Error: That counselor has no ID in the database.");
             return;
         }
 
@@ -97,17 +108,19 @@ export default function StudentChatPage() {
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ 
                     starterId: myId, 
-                    counselorId: cId 
+                    counselorId: targetId 
                 }),
             });
 
             const data = await res.json();
+            
             if (res.ok) {
+                console.log("SESSION CREATED:", data);
                 setActiveSession(data.session);
                 fetchMessages(data.session._id);
             } else {
-                console.error("Server Error:", data);
-                alert("Connection failed: " + (data.message || "Unknown Error"));
+                console.error("SERVER REJECTED SESSION:", data);
+                alert("Chat Failed: " + (data.message || "Server Error"));
             }
         } catch (err) { console.error("Start chat error", err); }
     };
@@ -117,6 +130,9 @@ export default function StudentChatPage() {
         e.preventDefault();
         if (!messageInput.trim()) return;
         setIsSending(true);
+
+        const myId = user._id || user.usn;
+
         try {
             if (activeTab === 'COUNSELOR' && activeSession) {
                 const res = await fetch('/api/chat/send-message', {
@@ -124,16 +140,17 @@ export default function StudentChatPage() {
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ 
                         sessionId: activeSession._id, 
-                        senderId: user._id || user.usn, 
+                        senderId: myId, 
                         content: messageInput 
                     }),
                 });
+
                 if (res.ok) {
                     setMessageInput('');
                     fetchMessages(activeSession._id); 
                 }
             } else if (activeTab === 'AI') {
-                alert("AI Chat is currently in demo mode.");
+                alert("AI Chat coming soon!");
                 setMessageInput('');
             }
         } catch (err) { console.error(err); }
@@ -163,15 +180,19 @@ export default function StudentChatPage() {
                 <div className="flex h-full bg-white m-4 rounded-2xl shadow-sm border border-gray-200 overflow-hidden">
                     <div className="w-72 bg-gray-50 border-r border-gray-200 p-4 overflow-y-auto">
                         <h3 className="text-xs font-bold text-gray-400 uppercase mb-3 tracking-wider">Available Counselors</h3>
+                        
+                        {/* DEBUG: If empty, say so */}
+                        {counselors.length === 0 && <p className="text-gray-400 text-sm">No counselors found for this institute.</p>}
+
                         {counselors.map(c => (
                             <button 
-                                key={c._id || c.id} 
+                                key={c._id || c.id || Math.random()} 
                                 onClick={() => handleStartChat(c)}
                                 className={`w-full text-left p-3 rounded-xl mb-2 text-sm transition-all border ${activeSession?.counselorId === (c._id || c.id) ? 'bg-white border-blue-400 shadow-md ring-1 ring-blue-50 font-bold text-blue-700' : 'bg-white border-gray-200 text-gray-600 hover:bg-gray-100'}`}
                             >
                                 <div className="flex items-center gap-3">
                                     <div className="w-8 h-8 rounded-full bg-blue-100 flex items-center justify-center text-blue-600"><FaUserMd /></div>
-                                    <div><div className="font-bold">{c.name}</div><div className="text-[10px] text-green-500 flex items-center gap-1"><FaCircle size={6}/> Online</div></div>
+                                    <div><div className="font-bold">{c.name || "Unknown Doctor"}</div><div className="text-[10px] text-green-500 flex items-center gap-1"><FaCircle size={6}/> Online</div></div>
                                 </div>
                             </button>
                         ))}
@@ -181,7 +202,7 @@ export default function StudentChatPage() {
                         {activeSession ? (
                             <>
                                 <header className="p-4 border-b border-gray-100 bg-gray-50 flex justify-between items-center">
-                                    <h3 className="font-bold text-gray-700 flex items-center gap-2"><FaUserMd className="text-blue-500"/> Dr. Session</h3>
+                                    <h3 className="font-bold text-gray-700 flex items-center gap-2"><FaUserMd className="text-blue-500"/> Professional Session</h3>
                                     <span className="text-xs bg-green-100 text-green-700 px-2 py-1 rounded font-bold">Live</span>
                                 </header>
                                 <div className="flex-1 overflow-y-auto p-6 space-y-4 bg-gray-50">
