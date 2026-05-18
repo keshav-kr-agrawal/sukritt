@@ -4,7 +4,7 @@ import { useState, useMemo } from 'react';
 import { 
     FaRobot, FaUserMd, FaSignOutAlt, FaBars, FaTimes, 
     FaChartLine, FaChalkboardTeacher, FaStethoscope, 
-    FaRegClock, FaEnvelopeOpenText 
+    FaRegClock, FaEnvelopeOpenText, FaIdCard
 } from 'react-icons/fa';
 
 // --- Mood Definitions ---
@@ -47,7 +47,8 @@ export default function ChatLayout({
             case 'student':
                 return [
                     { id: 'AI', label: 'AI Support Chat', icon: <FaRobot /> },
-                    { id: 'COUNSELOR', label: 'Public Counselor List', icon: <FaUserMd /> }
+                    { id: 'COUNSELOR', label: 'Public Counselor List', icon: <FaUserMd /> },
+                    { id: 'PROFILE', label: 'My Profile', icon: <FaIdCard /> }
                 ];
             case 'teacher':
                 return [

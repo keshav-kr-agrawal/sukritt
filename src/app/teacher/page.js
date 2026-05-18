@@ -21,6 +21,14 @@ export default function TeacherChatPage() {
     const [messages, setMessages] = useState([]);
     const [messageInput, setMessageInput] = useState('');
     const [isSending, setIsSending] = useState(false);
+
+    // AI Chat state
+    const [aiMessages, setAiMessages] = useState([
+        { role: 'assistant', content: "Hello! Teaching can be incredibly rewarding yet demanding. I'm here to support your well-being. How are you feeling today? 😊" }
+    ]);
+    const [aiInput, setAiInput] = useState('');
+    const [aiLoading, setAiLoading] = useState(false);
+    const aiChatEndRef = useRef(null);
     
     const chatEndRef = useRef(null);
 
@@ -84,6 +92,11 @@ export default function TeacherChatPage() {
     useEffect(() => {
         chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
     }, [messages, activeTab]);
+
+    // AI chat scroll
+    useEffect(() => {
+        aiChatEndRef.current?.scrollIntoView({ behavior: "smooth" });
+    }, [aiMessages]);
 
     // 5. Start Chat (ROBUST FIX)
     const handleStartChat = async (targetCounselor) => {
@@ -149,11 +162,46 @@ export default function TeacherChatPage() {
                 }
             }
             else if (activeTab === 'AI') {
-                alert("AI Chat is in demo mode.");
-                setMessageInput('');
+                // AI tab has its own form — this branch is unused now
             }
         } catch (err) { console.error(err); }
         finally { setIsSending(false); }
+    };
+
+    // AI Send Handler
+    const sendAiMessage = async (e) => {
+        e.preventDefault();
+        if (!aiInput.trim() || aiLoading) return;
+
+        const userMessage = { role: 'user', content: aiInput };
+        const updatedMessages = [...aiMessages, userMessage];
+        setAiMessages([...updatedMessages, { role: 'assistant', content: null, loading: true }]);
+        setAiInput('');
+        setAiLoading(true);
+
+        try {
+            const res = await fetch('/api/ai-chat', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    messages: updatedMessages.filter(m => !m.loading),
+                    role: 'teacher',
+                }),
+            });
+            const data = await res.json();
+            const reply = data.message || 'Sorry, I could not respond right now. Please try again.';
+            setAiMessages(prev => [
+                ...prev.filter(m => !m.loading),
+                { role: 'assistant', content: reply }
+            ]);
+        } catch {
+            setAiMessages(prev => [
+                ...prev.filter(m => !m.loading),
+                { role: 'assistant', content: 'Connection error. Please check your internet and try again.' }
+            ]);
+        } finally {
+            setAiLoading(false);
+        }
     };
 
     const handleLogout = () => {
@@ -175,33 +223,60 @@ export default function TeacherChatPage() {
         >
             {/* --- TAB 1: AI SELF-CARE --- */}
             {activeTab === 'AI' && (
-                <div className="flex flex-col h-full bg-white/50">
-                    <h4 className="text-xl font-bold text-gray-800 mb-4 px-6 pt-6 flex items-center gap-2">
-                        <FaRobot className="text-teal-600"/> Professional AI Check-in
-                    </h4>
-                    
-                    <div className="flex-grow overflow-y-auto space-y-3 p-6">
-                        <div className="flex justify-start">
-                            <div className="bg-teal-100 text-teal-900 p-4 rounded-2xl rounded-tl-none max-w-lg shadow-sm border border-teal-200">
-                                <p className="font-bold text-xs mb-1 text-teal-700">Staff Wellness AI</p>
-                                Hello {user.name}. Teaching can be demanding. I am here to support your well-being.
-                            </div>
+                <div className="flex flex-col h-full">
+                    {/* Header */}
+                    <div className="flex items-center gap-3 px-6 py-4 border-b border-gray-100 bg-white shadow-sm flex-shrink-0">
+                        <div className="w-10 h-10 rounded-full bg-gradient-to-br from-teal-500 to-emerald-600 flex items-center justify-center shadow">
+                            <FaRobot className="text-white" size={18} />
+                        </div>
+                        <div>
+                            <h3 className="font-bold text-gray-800">Staff Wellness AI</h3>
+                            <span className="text-xs text-green-500 font-semibold">Powered by Grok · Always here for you</span>
                         </div>
                     </div>
 
-                    <div className="p-4 border-t bg-white">
-                        <form onSubmit={sendMessage} className="flex gap-2">
-                            <input 
-                                value={messageInput}
-                                onChange={e => setMessageInput(e.target.value)}
-                                placeholder="Share your thoughts..." 
-                                className="flex-grow p-3 border rounded-lg focus:ring-2 focus:ring-teal-500 outline-none" 
-                            />
-                            <button className="p-3 bg-teal-600 text-white rounded-lg hover:bg-teal-700 font-bold">
-                                <FaPaperPlane />
-                            </button>
-                        </form>
+                    {/* Messages */}
+                    <div className="flex-1 overflow-y-auto p-6 space-y-4 bg-gradient-to-b from-teal-50/30 to-emerald-50/20">
+                        {aiMessages.map((msg, i) => (
+                            <div key={i} className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}>
+                                {msg.role === 'assistant' && (
+                                    <div className="w-8 h-8 rounded-full bg-gradient-to-br from-teal-500 to-emerald-600 flex items-center justify-center mr-2 flex-shrink-0 mt-1 shadow">
+                                        <FaRobot className="text-white" size={12} />
+                                    </div>
+                                )}
+                                <div className={`max-w-[75%] p-3.5 rounded-2xl text-sm shadow-sm leading-relaxed ${
+                                    msg.role === 'user'
+                                        ? 'bg-teal-600 text-white rounded-br-none'
+                                        : 'bg-white border border-gray-100 text-gray-700 rounded-tl-none'
+                                }`}>
+                                    {msg.loading ? (
+                                        <span className="flex items-center gap-1.5 text-gray-400">
+                                            <FaSpinner className="animate-spin" size={12} /> Thinking...
+                                        </span>
+                                    ) : msg.content}
+                                </div>
+                            </div>
+                        ))}
+                        <div ref={aiChatEndRef} />
                     </div>
+
+                    {/* Input */}
+                    <form onSubmit={sendAiMessage} className="p-4 bg-white border-t border-gray-100 flex gap-3 flex-shrink-0">
+                        <input
+                            value={aiInput}
+                            onChange={e => setAiInput(e.target.value)}
+                            className="flex-1 border border-gray-200 p-3.5 rounded-xl outline-none focus:border-teal-500 focus:ring-1 focus:ring-teal-500 bg-gray-50 text-sm"
+                            placeholder="Share your thoughts or how you're feeling..."
+                            disabled={aiLoading}
+                        />
+                        <button
+                            type="submit"
+                            className="bg-gradient-to-r from-teal-600 to-emerald-600 text-white px-6 rounded-xl font-bold hover:opacity-90 disabled:opacity-50 shadow-lg shadow-teal-200 transition-all flex items-center gap-2"
+                            disabled={!aiInput.trim() || aiLoading}
+                        >
+                            {aiLoading ? <FaSpinner className="animate-spin" /> : <FaPaperPlane />}
+                        </button>
+                    </form>
                 </div>
             )}
 

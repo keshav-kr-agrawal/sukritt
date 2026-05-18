@@ -6,7 +6,7 @@ import ChatLayout from "@/components/ChatLayout";
 import WellnessGraph from '@/components/WellnessGraph';
 import { 
     FaPaperPlane, FaLock, FaSpinner, FaFlag, FaCircle, 
-    FaUserCircle, FaStethoscope, FaChartLine, FaRobot 
+    FaUserCircle, FaStethoscope, FaChartLine, FaRobot, FaShieldAlt
 } from 'react-icons/fa';
 
 export default function CounselorDashboard() {
@@ -25,13 +25,22 @@ export default function CounselorDashboard() {
     const [messages, setMessages] = useState([]);
     const [messageInput, setMessageInput] = useState('');
     const [isSending, setIsSending] = useState(false);
+    const [sessionRiskMap, setSessionRiskMap] = useState({});  // starterId → riskProfile
 
     // --- Clinical Tools State (For the Header) ---
     const [severity, setSeverity] = useState('Pending');
     const [problemType, setProblemType] = useState('');
     const [isReported, setIsReported] = useState(false);
 
+    // --- AI Assistant State ---
+    const [aiMessages, setAiMessages] = useState([
+        { role: 'assistant', content: 'Hello Doctor. I am your Sukrit Clinical AI Assistant. You can ask me about therapeutic techniques, case conceptualization, psychoeducation, or have me help draft session notes. How can I assist you today?' }
+    ]);
+    const [aiInput, setAiInput] = useState('');
+    const [aiLoading, setAiLoading] = useState(false);
+    const aiChatEndRef = useRef(null);
     const chatEndRef = useRef(null);
+
 
     // 1. Auth & Initial Load (WITH SECURITY FIX)
     useEffect(() => {
@@ -55,13 +64,26 @@ export default function CounselorDashboard() {
         }
     }, [router]);
 
-    // 2. Fetch Inbox (Patient Queue)
+    // 2. Fetch Inbox (Patient Queue) + Risk Profiles
     const fetchActiveSessions = useCallback(async (counselorId) => {
         try {
             const res = await fetch(`/api/chat/inbox?userId=${counselorId}`);
             if (res.ok) {
                 const data = await res.json();
-                setActiveSessions(data.sessions || []);
+                const sessions = data.sessions || [];
+                setActiveSessions(sessions);
+
+                // Fetch risk profile for each unique starter
+                const uniqueIds = [...new Set(sessions.map(s => s.starterId).filter(Boolean))];
+                const map = {};
+                await Promise.all(uniqueIds.map(async (sid) => {
+                    try {
+                        const r = await fetch(`/api/student/risk-profile?studentId=${sid}`);
+                        const d = await r.json();
+                        if (d.profile) map[sid] = d.profile;
+                    } catch { /* skip */ }
+                }));
+                setSessionRiskMap(map);
             }
         } catch (err) { console.error("Inbox sync failed", err); }
     }, []);
@@ -97,6 +119,11 @@ export default function CounselorDashboard() {
     useEffect(() => {
         chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
     }, [messages, activeTab]);
+
+    // Scroll AI chat
+    useEffect(() => {
+        aiChatEndRef.current?.scrollIntoView({ behavior: "smooth" });
+    }, [aiMessages]);
 
     // 6. Handle Session Selection
     const handleSelectSession = (session) => {
@@ -165,6 +192,42 @@ export default function CounselorDashboard() {
         router.push("/");
     };
 
+    // AI Send Handler
+    const sendAiMessage = async (e) => {
+        e.preventDefault();
+        if (!aiInput.trim() || aiLoading) return;
+
+        const userMessage = { role: 'user', content: aiInput };
+        const updatedMessages = [...aiMessages, userMessage];
+        setAiMessages([...updatedMessages, { role: 'assistant', content: null, loading: true }]);
+        setAiInput('');
+        setAiLoading(true);
+
+        try {
+            const res = await fetch('/api/ai-chat', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    messages: updatedMessages.filter(m => !m.loading),
+                    role: 'psychologist',
+                }),
+            });
+            const data = await res.json();
+            const reply = data.message || 'Unable to respond. Please try again.';
+            setAiMessages(prev => [
+                ...prev.filter(m => !m.loading),
+                { role: 'assistant', content: reply }
+            ]);
+        } catch {
+            setAiMessages(prev => [
+                ...prev.filter(m => !m.loading),
+                { role: 'assistant', content: 'Connection error. Please try again.' }
+            ]);
+        } finally {
+            setAiLoading(false);
+        }
+    };
+
     if (!user) return <div className="p-10 text-center text-purple-600 font-bold animate-pulse">Loading Clinical Portal...</div>;
 
     return (
@@ -192,7 +255,13 @@ export default function CounselorDashboard() {
                                     Queue is empty.
                                 </div>
                             )}
-                            {activeSessions.map(s => (
+                            {activeSessions.map(s => {
+                                const risk = sessionRiskMap[s.starterId];
+                                const riskColor = risk?.riskLevel === 'Crisis' ? 'text-red-500' :
+                                    risk?.riskLevel === 'High' ? 'text-orange-500' :
+                                    risk?.riskLevel === 'Moderate' ? 'text-yellow-500' :
+                                    risk ? 'text-green-500' : 'text-gray-300';
+                                return (
                                 <button 
                                     key={s._id} 
                                     onClick={() => handleSelectSession(s)}
@@ -207,8 +276,14 @@ export default function CounselorDashboard() {
                                             {s.isAnonymous ? <FaLock size={10} className="text-gray-400"/> : <FaUserCircle size={12} className="text-blue-500"/>}
                                             {s.isAnonymous ? 'Anonymous' : 'Verified User'}
                                         </span>
-                                        {/* Severity Dot */}
-                                        <FaCircle size={10} className={s.severity === 'Red' ? 'text-red-500' : s.severity === 'Yellow' ? 'text-yellow-400' : s.severity === 'Green' ? 'text-green-500' : 'text-gray-200'} />
+                                        <div className="flex items-center gap-1.5">
+                                            {risk && (
+                                                <span className={`text-[10px] font-extrabold flex items-center gap-0.5 ${riskColor}`}>
+                                                    <FaShieldAlt size={8}/>{risk.totalRiskScore}
+                                                </span>
+                                            )}
+                                            <FaCircle size={10} className={s.severity === 'Red' ? 'text-red-500' : s.severity === 'Yellow' ? 'text-yellow-400' : s.severity === 'Green' ? 'text-green-500' : 'text-gray-200'} />
+                                        </div>
                                     </div>
                                     <div className="flex justify-between text-xs text-gray-500 mt-1">
                                         <span className="bg-gray-100 px-1.5 py-0.5 rounded text-[10px] font-bold uppercase tracking-wide group-hover:bg-white transition-colors">
@@ -216,8 +291,14 @@ export default function CounselorDashboard() {
                                         </span>
                                         <span>{new Date(s.updatedAt).toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'})}</span>
                                     </div>
+                                    {risk?.crisisFlag && (
+                                        <div className="mt-1.5 text-[10px] text-red-600 font-bold bg-red-50 px-2 py-0.5 rounded-full inline-flex items-center gap-1">
+                                            ⚠ Crisis Flag
+                                        </div>
+                                    )}
                                 </button>
-                            ))}
+                                );
+                            })}
                         </div>
                     </div>
 
@@ -336,10 +417,60 @@ export default function CounselorDashboard() {
 
             {/* === VIEW 3: AI ASSISTANT === */}
             {activeTab === 'AI' && (
-                <div className="h-full bg-white m-4 rounded-2xl shadow-sm border border-gray-200 p-8 flex flex-col items-center justify-center text-gray-400">
-                    <FaRobot size={64} className="mb-4 opacity-20"/>
-                    <h3 className="text-xl font-bold text-gray-600">AI Clinical Assistant</h3>
-                    <p>Automated case summarization coming soon.</p>
+                <div className="h-full flex flex-col m-4 bg-white rounded-2xl shadow-sm border border-gray-200 overflow-hidden">
+                    {/* Header */}
+                    <div className="flex items-center gap-3 px-6 py-4 border-b border-gray-100 bg-white shadow-sm flex-shrink-0">
+                        <div className="w-10 h-10 rounded-full bg-gradient-to-br from-purple-500 to-indigo-600 flex items-center justify-center shadow">
+                            <FaRobot className="text-white" size={18} />
+                        </div>
+                        <div>
+                            <h3 className="font-bold text-gray-800">Sukrit Clinical AI Assistant</h3>
+                            <span className="text-xs text-green-500 font-semibold">Powered by Grok · Always available</span>
+                        </div>
+                    </div>
+
+                    {/* Messages */}
+                    <div className="flex-1 overflow-y-auto p-6 space-y-4 bg-gradient-to-b from-purple-50/30 to-indigo-50/20">
+                        {aiMessages.map((msg, i) => (
+                            <div key={i} className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}>
+                                {msg.role === 'assistant' && (
+                                    <div className="w-8 h-8 rounded-full bg-gradient-to-br from-purple-500 to-indigo-600 flex items-center justify-center mr-2 flex-shrink-0 mt-1 shadow">
+                                        <FaRobot className="text-white" size={12} />
+                                    </div>
+                                )}
+                                <div className={`max-w-[75%] p-3.5 rounded-2xl text-sm shadow-sm leading-relaxed whitespace-pre-wrap ${
+                                    msg.role === 'user'
+                                        ? 'bg-purple-600 text-white rounded-br-none'
+                                        : 'bg-white border border-gray-100 text-gray-700 rounded-tl-none'
+                                }`}>
+                                    {msg.loading ? (
+                                        <span className="flex items-center gap-1.5 text-gray-400">
+                                            <FaSpinner className="animate-spin" size={12} /> Thinking...
+                                        </span>
+                                    ) : msg.content}
+                                </div>
+                            </div>
+                        ))}
+                        <div ref={aiChatEndRef} />
+                    </div>
+
+                    {/* Input */}
+                    <form onSubmit={sendAiMessage} className="p-4 bg-white border-t border-gray-100 flex gap-3 flex-shrink-0">
+                        <input
+                            value={aiInput}
+                            onChange={e => setAiInput(e.target.value)}
+                            className="flex-1 border border-gray-200 p-3.5 rounded-xl outline-none focus:border-purple-500 focus:ring-1 focus:ring-purple-500 bg-gray-50 text-sm"
+                            placeholder="Ask about therapeutic techniques, case notes, psychoeducation..."
+                            disabled={aiLoading}
+                        />
+                        <button
+                            type="submit"
+                            className="bg-gradient-to-r from-purple-600 to-indigo-600 text-white px-6 rounded-xl font-bold hover:opacity-90 disabled:opacity-50 shadow-lg shadow-purple-200 transition-all flex items-center gap-2"
+                            disabled={!aiInput.trim() || aiLoading}
+                        >
+                            {aiLoading ? <FaSpinner className="animate-spin" /> : <FaPaperPlane />}
+                        </button>
+                    </form>
                 </div>
             )}
         </ChatLayout>

@@ -2,8 +2,10 @@
 
 import { useState, useEffect, useRef, useCallback } from "react";
 import { useRouter } from "next/navigation";
-import ChatLayout from "@/components/ChatLayout"; 
-import { FaPaperPlane, FaUserMd, FaSpinner, FaCircle } from 'react-icons/fa';
+import ChatLayout from "@/components/ChatLayout";
+import StudentProfileTab from "@/components/StudentProfileTab";
+import RiskQuestionnaire from "@/components/RiskQuestionnaire";
+import { FaPaperPlane, FaUserMd, FaSpinner, FaCircle, FaRobot } from 'react-icons/fa';
 
 export default function StudentChatPage() {
     const router = useRouter();
@@ -16,6 +18,14 @@ export default function StudentChatPage() {
     const [messages, setMessages] = useState([]);
     const [messageInput, setMessageInput] = useState('');
     const [isSending, setIsSending] = useState(false);
+    const [showQuiz, setShowQuiz]     = useState(false);
+    const [riskProfile, setRiskProfile] = useState(null);
+
+    // AI Chat state
+    const [aiMessages, setAiMessages] = useState([
+        { role: 'assistant', content: `Hi there! I\'m Sukrit, your AI wellness companion. How are you feeling today? 😊` }
+    ]);
+    const [aiInput, setAiInput] = useState('');
     
     const chatEndRef = useRef(null);
 
@@ -51,6 +61,15 @@ export default function StudentChatPage() {
                     })
                     .catch(err => console.error("Counselor load error:", err));
             }
+
+            // Check risk profile — show questionnaire if not yet completed
+            fetch(`/api/student/risk-profile?studentId=${validId}`)
+                .then(r => r.json())
+                .then(d => {
+                    if (!d.profile) setShowQuiz(true);
+                    else setRiskProfile(d.profile);
+                })
+                .catch(() => {});
         } else {
             router.push("/student/login"); 
         }
@@ -125,7 +144,7 @@ export default function StudentChatPage() {
         } catch (err) { console.error("Start chat error", err); }
     };
 
-    // 6. Send Message
+    // 6. Send Message (Counselor)
     const sendMessage = async (e) => {
         e.preventDefault();
         if (!messageInput.trim()) return;
@@ -149,12 +168,48 @@ export default function StudentChatPage() {
                     setMessageInput('');
                     fetchMessages(activeSession._id); 
                 }
-            } else if (activeTab === 'AI') {
-                alert("AI Chat coming soon!");
-                setMessageInput('');
             }
         } catch (err) { console.error(err); }
         finally { setIsSending(false); }
+    };
+
+    // 7. Send AI Message
+    const sendAiMessage = async (e) => {
+        e.preventDefault();
+        if (!aiInput.trim() || isSending) return;
+
+        const userMessage = { role: 'user', content: aiInput };
+        const updatedMessages = [...aiMessages, userMessage];
+        setAiMessages(updatedMessages);
+        setAiInput('');
+        setIsSending(true);
+
+        // Add a loading placeholder
+        setAiMessages(prev => [...prev, { role: 'assistant', content: null, loading: true }]);
+
+        try {
+            const res = await fetch('/api/ai-chat', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    messages: updatedMessages.filter(m => !m.loading),
+                    role: 'student',
+                }),
+            });
+            const data = await res.json();
+            const reply = data.message || 'Sorry, I could not respond right now. Please try again.';
+            setAiMessages(prev => [
+                ...prev.filter(m => !m.loading),
+                { role: 'assistant', content: reply }
+            ]);
+        } catch (err) {
+            setAiMessages(prev => [
+                ...prev.filter(m => !m.loading),
+                { role: 'assistant', content: 'Connection error. Please check your internet and try again.' }
+            ]);
+        } finally {
+            setIsSending(false);
+        }
     };
 
     const handleLogout = () => {
@@ -165,14 +220,72 @@ export default function StudentChatPage() {
     if (!user) return <div className="p-10 text-center text-blue-600 font-bold animate-pulse">Loading...</div>;
 
     return (
+        <>
+        {showQuiz && (
+            <RiskQuestionnaire
+                user={user}
+                onComplete={(profile) => { setRiskProfile(profile); setShowQuiz(false); }}
+            />
+        )}
         <ChatLayout role="student" user={user} instituteId={user.instituteId} instituteName={instituteName} onLogout={handleLogout} activeTab={activeTab} setActiveTab={setActiveTab}>
             
             {activeTab === 'AI' && (
-                <div className="flex flex-col h-full bg-white/50 p-6">
-                    <h4 className="text-xl font-bold text-gray-800 mb-4">AI Wellness Companion</h4>
-                    <div className="flex-grow bg-blue-50 rounded-xl border border-blue-100 p-6 text-blue-800">
-                        Hello {user.name}. I am here to listen. How are you feeling today?
+                <div className="flex flex-col h-full">
+                    {/* Chat Header */}
+                    <div className="flex items-center gap-3 px-6 py-4 border-b border-gray-100 bg-white shadow-sm flex-shrink-0">
+                        <div className="w-10 h-10 rounded-full bg-gradient-to-br from-blue-500 to-purple-600 flex items-center justify-center shadow">
+                            <FaRobot className="text-white" size={18} />
+                        </div>
+                        <div>
+                            <h3 className="font-bold text-gray-800">Sukrit AI Companion</h3>
+                            <span className="text-xs text-green-500 font-semibold flex items-center gap-1">
+                                <FaCircle size={6} /> Online
+                            </span>
+                        </div>
                     </div>
+
+                    {/* Messages */}
+                    <div className="flex-1 overflow-y-auto p-6 space-y-4 bg-gradient-to-b from-blue-50/30 to-purple-50/30">
+                        {aiMessages.map((msg, i) => (
+                            <div key={i} className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}>
+                                {msg.role === 'assistant' && (
+                                    <div className="w-8 h-8 rounded-full bg-gradient-to-br from-blue-500 to-purple-600 flex items-center justify-center mr-2 flex-shrink-0 mt-1 shadow">
+                                        <FaRobot className="text-white" size={12} />
+                                    </div>
+                                )}
+                                <div className={`max-w-[75%] p-3.5 rounded-2xl text-sm shadow-sm leading-relaxed ${
+                                    msg.role === 'user'
+                                        ? 'bg-blue-600 text-white rounded-br-none'
+                                        : 'bg-white border border-gray-100 text-gray-700 rounded-tl-none'
+                                }`}>
+                                    {msg.loading ? (
+                                        <span className="flex items-center gap-1.5 text-gray-400">
+                                            <FaSpinner className="animate-spin" size={12} /> Thinking...
+                                        </span>
+                                    ) : msg.content}
+                                </div>
+                            </div>
+                        ))}
+                        <div ref={chatEndRef} />
+                    </div>
+
+                    {/* Input */}
+                    <form onSubmit={sendAiMessage} className="p-4 bg-white border-t border-gray-100 flex gap-3 flex-shrink-0">
+                        <input
+                            value={aiInput}
+                            onChange={e => setAiInput(e.target.value)}
+                            className="flex-1 border border-gray-200 p-3.5 rounded-xl outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 bg-gray-50 text-sm"
+                            placeholder="Share how you're feeling..."
+                            disabled={isSending}
+                        />
+                        <button
+                            type="submit"
+                            className="bg-gradient-to-r from-blue-600 to-purple-600 text-white px-6 rounded-xl font-bold hover:opacity-90 disabled:opacity-50 shadow-lg shadow-blue-200 transition-all flex items-center gap-2"
+                            disabled={!aiInput.trim() || isSending}
+                        >
+                            {isSending ? <FaSpinner className="animate-spin" /> : <FaPaperPlane />}
+                        </button>
+                    </form>
                 </div>
             )}
 
@@ -227,6 +340,11 @@ export default function StudentChatPage() {
                     </div>
                 </div>
             )}
+
+            {activeTab === 'PROFILE' && (
+                <StudentProfileTab user={user} riskProfile={riskProfile} onRetakeQuiz={() => setShowQuiz(true)} />
+            )}
         </ChatLayout>
+        </>
     );
 }

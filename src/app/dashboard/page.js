@@ -19,7 +19,9 @@ import {
     FaTrash, FaEdit, FaCheckCircle, FaExclamationTriangle,
     FaIdCard, FaLock, FaSave, FaFileUpload, FaWrench, FaTimes
 } from "react-icons/fa";
-import PasswordInput from "@/components/PasswordInput"; 
+import PasswordInput from "@/components/PasswordInput";
+import AcademicsTab from "@/components/AcademicsTab";
+import RiskAnalyticsGraph from "@/components/RiskAnalyticsGraph";
 
 export default function InstituteDashboard() {
     // ------------------------------------------------------------------------
@@ -350,6 +352,13 @@ export default function InstituteDashboard() {
                     >
                         <FaChartLine /> Wellness Report
                     </button>
+
+                    <button
+                        onClick={() => setActiveTab('academics')}
+                        className={`w-full flex items-center gap-3 px-4 py-3 rounded-lg text-left transition-all ${activeTab === 'academics' ? 'bg-white/20 text-white' : 'text-indigo-100 hover:bg-white/10'}`}
+                    >
+                        <FaUserGraduate /> Academics
+                    </button>
                     
                     <button 
                         onClick={() => setActiveTab('settings')} 
@@ -649,15 +658,21 @@ export default function InstituteDashboard() {
                     </div>
                 )}
 
+                {/* ---------------- ACADEMICS TAB ---------------- */}
+                {activeTab === 'academics' && (
+                    <AcademicsTab user={user} studentList={studentList} refreshData={refreshData} />
+                )}
+
                 {/* ---------------- WELLNESS TAB ---------------- */}
                 {activeTab === 'wellness' && (
-                    <div className="bg-white p-8 rounded-xl border border-gray-200 animate-fadeIn max-w-6xl mx-auto">
-                        <h2 className="text-2xl font-bold mb-6 text-gray-800 flex items-center gap-2"><FaChartLine className="text-green-500"/> Wellness Overview</h2>
-                        <div className="h-80 bg-gray-50 border-2 border-dashed border-gray-300 rounded-xl flex flex-col items-center justify-center text-gray-400">
-                            <FaChartLine size={50} className="mb-4 opacity-20"/>
-                            <p className="text-lg font-medium">Interactive Wellness Charts</p>
-                            <p className="text-sm mt-1">Real-time data visualization module is coming soon.</p>
+                    <div className="max-w-6xl mx-auto animate-fadeIn">
+                        <div className="mb-6">
+                            <h1 className="text-3xl font-bold text-gray-800 flex items-center gap-3">
+                                <FaChartLine className="text-green-500" /> Student Wellness & Risk Analytics
+                            </h1>
+                            <p className="text-sm text-gray-500 mt-1">Based on student self-assessments combined with academic performance data.</p>
                         </div>
+                        <RiskAnalyticsGraph instituteId={user?._id} />
                     </div>
                 )}
                 
