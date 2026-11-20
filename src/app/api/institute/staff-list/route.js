@@ -2,25 +2,30 @@ import { NextResponse } from 'next/server';
 import dbConnect from '@/lib/db';
 import User from '@/models/User';
 import mongoose from 'mongoose';
+import { requireAuth } from '@/lib/auth';
+
+export const dynamic = 'force-dynamic';
 
 export async function GET(req) {
+    const { auth, error } = requireAuth(req, ['institute']);
+    if (error) return error;
+
     await dbConnect();
-    const { searchParams } = new URL(req.url);
-    const instituteId = searchParams.get('instituteId');
-
-    if (!instituteId || !mongoose.Types.ObjectId.isValid(instituteId)) {
-        return NextResponse.json({ staff: [], message: 'Invalid instituteId' }, { status: 400 });
-    }
-
-    const instituteObjectId = new mongoose.Types.ObjectId(instituteId);
 
     try {
+        const instituteObjectId = new mongoose.Types.ObjectId(auth.userId);
+
         const staff = await User.find({ 
             instituteId: instituteObjectId, 
             role: { $in: ['teacher', 'psychologist'] } 
-        }).sort({ createdAt: -1 });
+        })
+        .select('_id name role loginId email status createdAt')
+        .sort({ createdAt: -1 })
+        .lean();
+
         return NextResponse.json({ staff }, { status: 200 });
     } catch (error) {
+        console.error('Fetch Staff List Error:', error);
         return NextResponse.json({ staff: [] }, { status: 500 });
     }
 }

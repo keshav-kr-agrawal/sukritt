@@ -1,34 +1,44 @@
 import { NextResponse } from 'next/server';
 import dbConnect from '@/lib/db';
 import Session from '@/models/Session';
+import mongoose from 'mongoose';
+import { requireAuth } from '@/lib/auth';
+import { sanitizeString } from '@/lib/validation';
 
 export async function POST(req) {
+    const { auth, error } = requireAuth(req, ['psychologist']);
+    if (error) return error;
+
     await dbConnect();
 
     try {
         const { sessionId, severity, problemType, isReported } = await req.json();
 
-        // Build the update object dynamically
-        // We only update the fields that are actually sent
-        const updateData = {};
-        if (severity) updateData.severity = severity;
-        if (problemType) updateData.problemType = problemType;
-        if (isReported !== undefined) updateData.isReported = isReported;
-        
-        // Always update the timestamp so the session stays active
-        updateData.updatedAt = new Date();
+        if (!sessionId || !mongoose.Types.ObjectId.isValid(sessionId)) {
+            return NextResponse.json({ message: 'Valid Session ID is required' }, { status: 400 });
+        }
 
-        // Update the Session in the database
-        const session = await Session.findByIdAndUpdate(
-            sessionId,
-            updateData,
-            { new: true } // Return the updated document so the UI updates instantly
-        );
+        const session = await Session.findById(sessionId);
+        if (!session) {
+            return NextResponse.json({ message: 'Session not found' }, { status: 404 });
+        }
+
+        // Psychologists can update severity/problemType only on sessions they participate in
+        if (session.counselorId.toString() !== auth.userId.toString()) {
+            return NextResponse.json({ message: 'Forbidden: You can only update sessions you participate in.' }, { status: 403 });
+        }
+
+        if (severity) session.severity = sanitizeString(severity);
+        if (problemType) session.problemType = sanitizeString(problemType);
+        if (isReported !== undefined) session.isReported = Boolean(isReported);
+        session.updatedAt = new Date();
+
+        await session.save();
 
         return NextResponse.json({ session }, { status: 200 });
 
-    } catch (error) {
-        console.error("Update Session Error:", error);
-        return NextResponse.json({ message: 'Update failed' }, { status: 500 });
+    } catch (err) {
+        console.error('Update Session Error:', err);
+        return NextResponse.json({ message: 'Update failed: ' + err.message }, { status: 500 });
     }
 }

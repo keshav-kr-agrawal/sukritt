@@ -10,12 +10,16 @@
 # Production build folder (if using custom build)
 /build
 
-# Local Environment Variables (Keep these secret!)
+# Local Environment Variables (Strictly ignored - NEVER commit secrets!)
 .env
 .env.local
-.env.development.local
-.env.test.local
-.env.production.local
+.env.*.local
+.env.*
+*.env
+!.env.example
+
+# Demo credentials (git-ignored)
+docs/DEMO_CREDENTIALS.md
 
 # Logs
 npm-debug.log*

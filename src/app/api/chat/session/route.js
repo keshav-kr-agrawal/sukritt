@@ -1,50 +1,60 @@
 import { NextResponse } from 'next/server';
 import dbConnect from '@/lib/db';
 import Session from '@/models/Session';
+import User from '@/models/User';
+import mongoose from 'mongoose';
+import { requireAuth } from '@/lib/auth';
 
 export async function POST(req) {
+    const { auth, error } = requireAuth(req, ['student', 'teacher']);
+    if (error) return error;
+
     await dbConnect();
 
     try {
         const body = await req.json();
-        const { starterId, counselorId } = body;
+        const { counselorId } = body;
 
-        console.log("--- CREATE SESSION REQUEST ---");
-        console.log("Starter ID:", starterId);
-        console.log("Counselor ID:", counselorId);
-
-        // 1. Validation
-        if (!starterId || !counselorId) {
-            console.error("FAIL: Missing IDs");
-            return NextResponse.json({ message: 'Starter ID and Counselor ID are required' }, { status: 400 });
+        if (!counselorId || !mongoose.Types.ObjectId.isValid(counselorId)) {
+            return NextResponse.json({ message: 'Valid Counselor ID is required' }, { status: 400 });
         }
 
-        // 2. Check for existing active session
-        // We match Strings now, so USN vs USN works perfectly.
-        let session = await Session.findOne({
-            starterId: starterId,
-            counselorId: counselorId,
-            status: 'active'
+        // Verify counselor is a psychologist in the same institution
+        const counselor = await User.findOne({
+            _id: new mongoose.Types.ObjectId(counselorId),
+            instituteId: new mongoose.Types.ObjectId(auth.instituteId),
+            role: 'psychologist',
         });
 
-        // 3. Create if not found
+        if (!counselor) {
+            return NextResponse.json({ message: 'Counselor not found in your institution' }, { status: 404 });
+        }
+
+        const starterObjectId = new mongoose.Types.ObjectId(auth.userId);
+        const counselorObjectId = new mongoose.Types.ObjectId(counselorId);
+
+        // Check for existing active session between student/teacher and counselor
+        let session = await Session.findOne({
+            starterId: starterObjectId,
+            counselorId: counselorObjectId,
+            status: 'active',
+        });
+
         if (!session) {
-            console.log("Creating NEW session...");
             session = await Session.create({
-                starterId,
-                counselorId,
+                starterId: starterObjectId,
+                counselorId: counselorObjectId,
+                instituteId: new mongoose.Types.ObjectId(auth.instituteId),
                 status: 'active',
                 isAnonymous: true,
-                severity: 'Pending'
+                severity: 'Pending',
             });
-        } else {
-            console.log("Found EXISTING session:", session._id);
         }
 
         return NextResponse.json({ session }, { status: 200 });
 
-    } catch (error) {
-        console.error("Create Session Error:", error);
-        return NextResponse.json({ message: 'Server Error: ' + error.message }, { status: 500 });
+    } catch (err) {
+        console.error('Create Session Error:', err);
+        return NextResponse.json({ message: 'Server Error: ' + err.message }, { status: 500 });
     }
 }

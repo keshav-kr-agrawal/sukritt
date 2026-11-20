@@ -1,35 +1,55 @@
-import { NextResponse } from "next/server";
-import connectDB from "@/lib/db";
-import User from "@/models/User";
+import { NextResponse } from 'next/server';
+import connectDB from '@/lib/db';
+import User from '@/models/User';
+import mongoose from 'mongoose';
+import { requireAuth } from '@/lib/auth';
+import { sanitizeString } from '@/lib/validation';
 
 export async function POST(req) {
-  try {
-    const { staffId, name } = await req.json();
+    const { auth, error } = requireAuth(req, ['institute']);
+    if (error) return error;
 
-    if (!staffId || !name) {
-      return NextResponse.json({ message: "Staff ID and name are required for update." }, { status: 400 });
+    try {
+        const { staffId, name } = await req.json();
+
+        if (!staffId || !name || !mongoose.Types.ObjectId.isValid(staffId)) {
+            return NextResponse.json({ message: 'Valid staff ID and name are required.' }, { status: 400 });
+        }
+
+        const sanitizedName = sanitizeString(name);
+        if (!sanitizedName) {
+            return NextResponse.json({ message: 'Valid name is required.' }, { status: 400 });
+        }
+
+        await connectDB();
+
+        // Confirm the target staff belongs to auth.userId (institute)
+        const staff = await User.findOne({
+            _id: new mongoose.Types.ObjectId(staffId),
+            instituteId: new mongoose.Types.ObjectId(auth.userId),
+            role: { $in: ['teacher', 'psychologist'] },
+        });
+
+        if (!staff) {
+            return NextResponse.json({ message: 'Staff member not found in your institution.' }, { status: 404 });
+        }
+
+        staff.name = sanitizedName;
+        await staff.save();
+
+        return NextResponse.json({ 
+            message: 'Staff details updated successfully.', 
+            staff: {
+                _id: staff._id,
+                name: staff.name,
+                email: staff.email,
+                role: staff.role,
+                usn: staff.usn,
+            } 
+        }, { status: 200 });
+
+    } catch (err) {
+        console.error('STAFF UPDATE ERROR:', err);
+        return NextResponse.json({ message: 'Server Error' }, { status: 500 });
     }
-
-    await connectDB();
-
-    // Find the staff user by ID and update the name field
-    const updatedStaff = await User.findByIdAndUpdate(
-      staffId,
-      { name: name }, // Only update the name field
-      { new: true, runValidators: true } // Return the updated document
-    ).select("-password"); // Exclude password hash from the response
-
-    if (!updatedStaff) {
-      return NextResponse.json({ message: "Staff member not found." }, { status: 404 });
-    }
-
-    return NextResponse.json({ 
-      message: "Staff details updated successfully.", 
-      staff: updatedStaff 
-    }, { status: 200 });
-
-  } catch (error) {
-    console.error("STAFF UPDATE ERROR:", error);
-    return NextResponse.json({ message: "Server Error", error: error.message }, { status: 500 });
-  }
 }

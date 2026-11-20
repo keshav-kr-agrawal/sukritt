@@ -1,69 +1,75 @@
-// src/app/api/institute/upload-marks/route.js
 import { NextResponse } from 'next/server';
 import dbConnect from '@/lib/db';
 import User from '@/models/User';
 import AcademicRecord from '@/models/AcademicRecord';
 import mongoose from 'mongoose';
+import { requireAuth } from '@/lib/auth';
+import { sanitizeString } from '@/lib/validation';
 
 export async function POST(req) {
+    const { auth, error } = requireAuth(req, ['institute']);
+    if (error) return error;
+
     await dbConnect();
 
     try {
         const body = await req.json();
-        const { instituteId, semester, academicYear, entries } = body;
+        const { semester, academicYear, entries } = body;
         // entries: [{ usn, subjects: [{ name, marksObtained, maxMarks }] }]
 
-        if (!instituteId || !semester || !academicYear || !entries?.length) {
-            return NextResponse.json({ message: 'Missing required fields.' }, { status: 400 });
+        if (!semester || !academicYear || !Array.isArray(entries) || entries.length === 0) {
+            return NextResponse.json({ message: 'Missing semester, academicYear, or entries.' }, { status: 400 });
         }
 
-        if (!mongoose.Types.ObjectId.isValid(instituteId)) {
-            return NextResponse.json({ message: 'Invalid institute ID.' }, { status: 400 });
-        }
-
-        const instObjId = new mongoose.Types.ObjectId(instituteId);
+        const instObjId = new mongoose.Types.ObjectId(auth.userId);
         let updatedCount = 0;
         const errors = [];
 
         for (const entry of entries) {
             try {
                 const { usn, subjects } = entry;
-                if (!usn || !subjects?.length) {
-                    errors.push(`Row skipped: missing USN or subjects.`);
+                if (!usn || !Array.isArray(subjects) || subjects.length === 0) {
+                    errors.push('Row skipped: missing USN or subjects.');
                     continue;
                 }
 
-                // Find the student
+                const cleanUsn = sanitizeString(usn).toUpperCase();
+
+                // Find the student in this institution
                 const student = await User.findOne({
-                    usn: usn.toUpperCase().trim(),
+                    usn: cleanUsn,
                     instituteId: instObjId,
                     role: 'student',
                 });
 
                 if (!student) {
-                    errors.push(`USN ${usn}: Student not found in this institute.`);
+                    errors.push(`USN ${cleanUsn}: Student not found in this institution.`);
                     continue;
                 }
 
-                // Upsert the academic record
+                // Upsert academic record
                 const existing = await AcademicRecord.findOne({
                     studentId: student._id,
+                    instituteId: instObjId,
                     semester: Number(semester),
-                    academicYear,
+                    academicYear: sanitizeString(academicYear),
                 });
 
                 if (existing) {
-                    // Merge marks into existing subjects
                     for (const sub of subjects) {
-                        const idx = existing.subjects.findIndex(s => s.name.toLowerCase() === sub.name.toLowerCase());
+                        const subName = sanitizeString(sub.name);
+                        const idx = existing.subjects.findIndex(s => s.name.toLowerCase() === subName.toLowerCase());
+                        const marksObtained = Number(sub.marksObtained);
+                        const maxMarks = sub.maxMarks ? Number(sub.maxMarks) : (existing.subjects[idx]?.maxMarks ?? 100);
+
                         if (idx > -1) {
-                            existing.subjects[idx].marksObtained = sub.marksObtained;
-                            existing.subjects[idx].maxMarks = sub.maxMarks ?? existing.subjects[idx].maxMarks;
+                            existing.subjects[idx].marksObtained = marksObtained;
+                            existing.subjects[idx].maxMarks = maxMarks;
                         } else {
                             existing.subjects.push({
-                                name: sub.name,
-                                marksObtained: sub.marksObtained,
-                                maxMarks: sub.maxMarks ?? 100,
+                                name: subName,
+                                marksObtained,
+                                maxMarks,
                             });
                         }
                     }
@@ -74,17 +80,17 @@ export async function POST(req) {
                         studentId: student._id,
                         instituteId: instObjId,
                         semester: Number(semester),
-                        academicYear,
+                        academicYear: sanitizeString(academicYear),
                         subjects: subjects.map(s => ({
-                            name: s.name,
-                            marksObtained: s.marksObtained,
-                            maxMarks: s.maxMarks ?? 100,
+                            name: sanitizeString(s.name),
+                            marksObtained: Number(s.marksObtained),
+                            maxMarks: s.maxMarks ? Number(s.maxMarks) : 100,
                         })),
                     });
                 }
                 updatedCount++;
-            } catch (err) {
-                errors.push(`USN ${entry.usn}: ${err.message}`);
+            } catch (entryErr) {
+                errors.push(`USN ${entry.usn}: ${entryErr.message}`);
             }
         }
 
@@ -94,8 +100,8 @@ export async function POST(req) {
             errors,
         }, { status: 200 });
 
-    } catch (error) {
-        console.error('Upload Marks Error:', error);
+    } catch (err) {
+        console.error('Upload Marks Error:', err);
         return NextResponse.json({ message: 'Server error.' }, { status: 500 });
     }
 }

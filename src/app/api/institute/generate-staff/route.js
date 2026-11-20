@@ -3,46 +3,37 @@ import dbConnect from '@/lib/db';
 import User from '@/models/User';
 import bcrypt from 'bcryptjs';
 import mongoose from 'mongoose';
-
-// Only run index repair once per server process
-let indexesRepaired = false;
-
-async function repairUserIndexesIfNeeded() {
-    if (indexesRepaired) return;
-    try {
-        await User.collection.dropIndex('email_1').catch(() => {});
-        await User.collection.dropIndex('usn_1').catch(() => {});
-        await User.collection.dropIndex('loginId_1').catch(() => {});
-        await User.syncIndexes();
-        indexesRepaired = true;
-    } catch {
-        // If repair fails, we still fall back to the original duplicate error
-    }
-}
+import { requireAuth } from '@/lib/auth';
+import { sanitizeString, validatePassword, generateStudentAccessCode, generateStaffPassword } from '@/lib/validation';
 
 export async function POST(req) {
+    const { auth, error } = requireAuth(req, ['institute']);
+    if (error) return error;
+
     await dbConnect();
     
     try {
-        const body = await req.json();
-        const { instituteId, role, entries } = body; // entries is array of {name, usn/password}
+        const body = await req.json().catch(() => ({}));
+        const role = sanitizeString(body.role, 30);
+        const entries = Array.isArray(body.entries) ? body.entries : [];
 
-        if (!instituteId || !role || !entries || !entries.length) {
-            return NextResponse.json({ message: 'No data provided.' }, { status: 400 });
+        if (!role || !entries.length) {
+            return NextResponse.json({ message: 'No valid user entries provided.' }, { status: 400 });
         }
 
-        if (!mongoose.Types.ObjectId.isValid(instituteId)) {
-            return NextResponse.json({ message: 'Invalid instituteId.' }, { status: 400 });
+        if (!['student', 'teacher', 'psychologist'].includes(role)) {
+            return NextResponse.json({ message: 'Invalid role specified.' }, { status: 400 });
         }
 
-        const instituteObjectId = new mongoose.Types.ObjectId(instituteId);
+        const instituteObjectId = new mongoose.Types.ObjectId(auth.userId);
 
         let createdCount = 0;
         const errors = [];
+        const generatedCredentials = [];
 
         const generateUniqueLoginId = async (prefix) => {
-            for (let i = 0; i < 8; i++) { // try a few times to avoid collisions
-                const randomNum = Math.floor(100000 + Math.random() * 900000); // 6-Digit ID
+            for (let i = 0; i < 10; i++) {
+                const randomNum = Math.floor(100000 + Math.random() * 900000);
                 const candidate = `${prefix}-${randomNum}`;
                 const exists = await User.exists({ loginId: candidate });
                 if (!exists) return candidate;
@@ -51,79 +42,101 @@ export async function POST(req) {
         };
 
         for (const entry of entries) {
+            const name = sanitizeString(entry.name, 120);
+            if (!name) {
+                errors.push('Row skipped: name is required.');
+                continue;
+            }
+
             const newUser = {
-                name: entry.name,
-                role: role,
+                name,
+                role,
                 instituteId: instituteObjectId,
                 status: 'active'
             };
 
-            // --- STAFF LOGIC ---
+            // --- STUDENT LOGIC ---
+            if (role === 'student') {
+                const usn = sanitizeString(entry.usn, 40);
+                if (!usn) {
+                    errors.push(`${name}: Missing USN.`);
+                    continue;
+                }
+
+                const upperUsn = usn.toUpperCase();
+                const existingUsn = await User.findOne({ usn: upperUsn });
+                if (existingUsn) {
+                    errors.push(`${name}: USN ${upperUsn} already exists.`);
+                    continue;
+                }
+
+                // Generate random unambiguous 8-character access code
+                const accessCode = generateStudentAccessCode(8);
+                newUser.usn = upperUsn;
+                newUser.password = await bcrypt.hash(accessCode, 10);
+
+                try {
+                    await User.create(newUser);
+                    createdCount++;
+                    generatedCredentials.push({
+                        name,
+                        usn: upperUsn,
+                        accessCode,
+                        role: 'student'
+                    });
+                } catch (err) {
+                    errors.push(`${name}: Failed to create student (${err.message}).`);
+                }
+            }
+
+            // --- STAFF LOGIC (Teacher / Psychologist) ---
             if (role === 'teacher' || role === 'psychologist') {
                 const prefix = role === 'teacher' ? 'TCHR' : 'PSYCH';
                 const uniqueLoginId = await generateUniqueLoginId(prefix);
                 if (!uniqueLoginId) {
-                    errors.push(`${entry.name}: Could not generate unique Login ID. Try again.`);
+                    errors.push(`${name}: Could not generate unique login ID.`);
                     continue;
                 }
-                newUser.loginId = uniqueLoginId; 
-                
-                if (!entry.password) {
-                    errors.push(`${entry.name}: Password required.`);
-                    continue;
-                }
-                newUser.password = await bcrypt.hash(entry.password, 10);
-            }
+                newUser.loginId = uniqueLoginId;
 
-            // --- STUDENT LOGIC ---
-            if (role === 'student') {
-                if (!entry.usn) {
-                    errors.push(`${entry.name}: Missing USN.`);
-                    continue;
-                }
-                newUser.usn = entry.usn.toUpperCase().trim();
-            }
-
-            try {
-                // Ensure email is UNDEFINED so Mongo ignores it
-                delete newUser.email; 
-                
-                await User.create(newUser);
-                createdCount++;
-            } catch (err) {
-                if (err.code === 11000) {
-                    const field = Object.keys(err.keyPattern || {})[0];
-
-                    if (field === 'email') {
-                        // Legacy bad email index – attempt automatic repair once, then retry this insert
-                        await repairUserIndexesIfNeeded();
-                        try {
-                            await User.create(newUser);
-                            createdCount++;
-                            continue;
-                        } catch {
-                            errors.push(`${entry.name}: Email index issue persists. Please try again.`);
-                        }
-                    } else {
-                        errors.push(`${entry.name}: ${field ? field.toUpperCase() : 'FIELD'} already exists.`);
+                let rawPassword = typeof entry.password === 'string' && entry.password.trim() ? entry.password.trim() : null;
+                if (rawPassword) {
+                    if (!validatePassword(rawPassword)) {
+                        errors.push(`${name}: Password must be at least 8 characters with at least one letter and number.`);
+                        continue;
                     }
                 } else {
-                    errors.push(`${entry.name}: Failed.`);
+                    rawPassword = generateStaffPassword(10);
+                }
+
+                newUser.password = await bcrypt.hash(rawPassword, 10);
+
+                try {
+                    await User.create(newUser);
+                    createdCount++;
+                    generatedCredentials.push({
+                        name,
+                        loginId: uniqueLoginId,
+                        password: rawPassword,
+                        role
+                    });
+                } catch (err) {
+                    errors.push(`${name}: Failed to create staff (${err.message}).`);
                 }
             }
         }
 
-        // Always return 200 so the dashboard UX isn't blocked by partly valid data.
-        // The client can inspect `count` and `details` to show per-row issues.
         return NextResponse.json({ 
             message: createdCount > 0 
-                ? `Success: ${createdCount} user(s) added${errors.length ? ' with some issues' : ''}.` 
-                : (errors[0] || 'No users added. Check input.'),
+                ? `Successfully added ${createdCount} account(s)${errors.length ? ' with some issues' : ''}.` 
+                : (errors[0] || 'No users added.'),
             count: createdCount, 
-            errors: errors,
+            errors,
+            credentials: generatedCredentials // One-time disclosure of generated credentials
         }, { status: 200 });
 
     } catch (error) {
+        console.error('Generate Staff Error:', error);
         return NextResponse.json({ message: 'Server Error' }, { status: 500 });
     }
 }

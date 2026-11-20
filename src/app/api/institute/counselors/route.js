@@ -1,33 +1,32 @@
-// src/app/api/institute/counselors/route.js - COMPLETE CODE (Final Fix for Visibility)
 import { NextResponse } from 'next/server';
 import dbConnect from '@/lib/db';
-import User from '@/models/User'; 
-import mongoose from 'mongoose'; // CRITICAL: Ensure Mongoose is imported
+import User from '@/models/User';
+import mongoose from 'mongoose';
+import { requireAuth } from '@/lib/auth';
 
-/**
- * @method GET
- * @description Retrieves a list of all active Psychologists (Counselors).
- */
+export const dynamic = 'force-dynamic';
+
 export async function GET(req) {
-    await dbConnect();
-    
-    try {
-        const { searchParams } = new URL(req.url);
-        const instituteId = searchParams.get('instituteId');
+    const { auth, error } = requireAuth(req, ['student', 'teacher', 'psychologist', 'institute']);
+    if (error) return error;
 
-        if (!instituteId) {
-            return NextResponse.json({ message: 'Institute ID is required.' }, { status: 400 });
+    await dbConnect();
+
+    try {
+        const instituteId = auth.role === 'institute' ? auth.userId : auth.instituteId;
+
+        if (!instituteId || !mongoose.Types.ObjectId.isValid(instituteId)) {
+            return NextResponse.json({ message: 'Invalid or missing Institute ID.' }, { status: 400 });
         }
-        
-        // CRITICAL FIX: Ensure instituteId is treated as a valid ObjectId for the query
+
         const instituteObjectId = new mongoose.Types.ObjectId(instituteId);
 
         const counselors = await User.find({
             instituteId: instituteObjectId,
             role: 'psychologist',
         })
-        .select('name _id') 
-        .lean(); 
+        .select('name _id')
+        .lean();
 
         const formattedCounselors = counselors.map(c => ({
             id: c._id.toString(),
@@ -36,11 +35,8 @@ export async function GET(req) {
 
         return NextResponse.json({ counselors: formattedCounselors }, { status: 200 });
 
-    } catch (error) {
-        console.error('Failed to fetch counselors:', error);
-        if (error.name === 'BSONTypeError') {
-            return NextResponse.json({ message: 'Invalid Institute ID format for query.' }, { status: 400 });
-        }
+    } catch (err) {
+        console.error('Failed to fetch counselors:', err);
         return NextResponse.json({ message: 'Internal server error fetching counselor list.' }, { status: 500 });
     }
 }

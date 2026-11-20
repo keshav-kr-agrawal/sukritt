@@ -3,20 +3,24 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { FaUserGraduate, FaIdCard, FaSpinner, FaArrowLeft, FaUser } from "react-icons/fa";
+import { FaUserGraduate, FaIdCard, FaSpinner, FaArrowLeft, FaKey } from "react-icons/fa";
 import InstituteSearch from "@/components/InstituteSearch"; 
 
 export default function StudentLogin() {
     const router = useRouter();
-    // Removed 'password' from state
-    const [formData, setFormData] = useState({ instituteId: '', name: '', usn: '' });
+    const [formData, setFormData] = useState({ instituteId: '', usn: '', accessCode: '' });
     const [status, setStatus] = useState({ loading: false, error: '' });
 
     const handleSubmit = async (e) => {
         e.preventDefault();
         
         if (!formData.instituteId) {
-            setStatus({ loading: false, error: "Please select an institute." });
+            setStatus({ loading: false, error: "Please select an institution." });
+            return;
+        }
+
+        if (!formData.accessCode || formData.accessCode.trim().length === 0) {
+            setStatus({ loading: false, error: "Please enter your 8-character student access code." });
             return;
         }
 
@@ -32,13 +36,18 @@ export default function StudentLogin() {
             const data = await res.json();
             
             if (res.ok) {
-                localStorage.setItem("studentUser", JSON.stringify(data.user));
+                // Store non-sensitive display details in localStorage; authentication relies on HTTP-only cookie
+                localStorage.setItem("studentUser", JSON.stringify({
+                    name: data.user?.name || "Student",
+                    role: data.user?.role || "student",
+                    usn: data.user?.usn || "",
+                }));
                 router.push("/student");
             } else {
-                setStatus({ loading: false, error: data.message });
+                setStatus({ loading: false, error: data.message || "Login failed. Check your USN and Access Code." });
             }
         } catch (err) { 
-            setStatus({ loading: false, error: "Network error. Please check connection." }); 
+            setStatus({ loading: false, error: "Network error. Please check your connection." }); 
         }
     };
 
@@ -57,11 +66,11 @@ export default function StudentLogin() {
                         <FaUserGraduate size={28}/>
                      </div>
                      <h2 className="text-2xl font-bold text-gray-800">Student Portal</h2>
-                     <p className="text-sm text-gray-500 mt-2">Enter your details to access wellness resources</p>
+                     <p className="text-sm text-gray-500 mt-2">Log in with your institution-issued Access Code</p>
                 </div>
 
                 {status.error && (
-                    <div className="bg-red-50 text-red-600 p-4 rounded-xl mb-6 text-sm text-center border border-red-100 font-medium animate-pulse">
+                    <div className="bg-red-50 text-red-600 p-4 rounded-xl mb-6 text-sm text-center border border-red-100 font-medium">
                         {status.error}
                     </div>
                 )}
@@ -71,22 +80,7 @@ export default function StudentLogin() {
                     {/* 1. Institute Search */}
                     <InstituteSearch onSelect={(id) => setFormData({...formData, instituteId: id})} />
 
-                    {/* 2. Name Input */}
-                    <div>
-                        <label className="block text-xs font-bold text-gray-500 uppercase mb-1.5 tracking-wider">Student Name</label>
-                        <div className="relative">
-                            <FaUser className="absolute top-4 left-4 text-gray-400"/>
-                            <input 
-                                className="w-full pl-11 p-3.5 bg-gray-50 border border-gray-200 rounded-xl focus:bg-white focus:ring-2 focus:ring-blue-500 outline-none font-medium text-gray-700 placeholder-gray-400 transition-all" 
-                                placeholder="Enter your full name" 
-                                value={formData.name} 
-                                onChange={e => setFormData({...formData, name: e.target.value})} 
-                                required
-                            />
-                        </div>
-                    </div>
-
-                    {/* 3. USN Input */}
+                    {/* 2. USN Input */}
                     <div>
                         <label className="block text-xs font-bold text-gray-500 uppercase mb-1.5 tracking-wider">USN / Roll Number</label>
                         <div className="relative">
@@ -99,6 +93,23 @@ export default function StudentLogin() {
                                 required
                             />
                         </div>
+                    </div>
+
+                    {/* 3. Access Code Input */}
+                    <div>
+                        <label className="block text-xs font-bold text-gray-500 uppercase mb-1.5 tracking-wider">Student Access Code</label>
+                        <div className="relative">
+                            <FaKey className="absolute top-4 left-4 text-gray-400"/>
+                            <input 
+                                type="password"
+                                className="w-full pl-11 p-3.5 bg-gray-50 border border-gray-200 rounded-xl focus:bg-white focus:ring-2 focus:ring-blue-500 outline-none font-mono text-gray-700 placeholder-gray-400 transition-all" 
+                                placeholder="8-character access code" 
+                                value={formData.accessCode} 
+                                onChange={e => setFormData({...formData, accessCode: e.target.value})} 
+                                required
+                            />
+                        </div>
+                        <p className="text-xs text-gray-400 mt-1">Obtain your confidential access code from your institution dashboard.</p>
                     </div>
 
                     <button 

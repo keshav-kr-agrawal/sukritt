@@ -1,9 +1,22 @@
 import mongoose from 'mongoose';
 
 const SessionSchema = new mongoose.Schema({
-    // FIX: Changed to String to accept USNs (e.g., "1BM23CS001") and Staff IDs
-    starterId: { type: String, required: true }, 
-    counselorId: { type: String, required: true },
+    // ObjectId references to User model
+    starterId: { 
+        type: mongoose.Schema.Types.ObjectId, 
+        ref: 'User', 
+        required: true 
+    }, 
+    counselorId: { 
+        type: mongoose.Schema.Types.ObjectId, 
+        ref: 'User', 
+        required: true 
+    },
+    instituteId: {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'User',
+        required: false
+    },
 
     status: { type: String, enum: ['active', 'closed'], default: 'active' },
     isAnonymous: { type: Boolean, default: true },
@@ -18,13 +31,12 @@ const SessionSchema = new mongoose.Schema({
     isReported: { type: Boolean, default: false },
 
     // Timestamps
+    isSimulated: { type: Boolean, default: false },
     startedAt: { type: Date, default: Date.now },
     updatedAt: { type: Date, default: Date.now }
 });
 
-// 7-Day Auto-Delete Index
-// Note: This ensures chats are deleted 7 days after the last message
-// If this index already exists with different options, you might need to drop the collection in MongoDB Compass.
+// 7-Day Auto-Delete Index based on last message activity
 SessionSchema.index({ updatedAt: 1 }, { expireAfterSeconds: 604800 });
 
 export default mongoose.models.Session || mongoose.model('Session', SessionSchema);

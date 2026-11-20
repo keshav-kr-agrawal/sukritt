@@ -1,18 +1,20 @@
-// src/app/layout.js - COMPLETE CODE (Final Cleanup)
-
+// src/app/layout.js - Bilingual RTL & LTR Root Layout
+import { cookies } from 'next/headers';
 import './globals.css';
 
-// REMOVED SAFELISTING HERE: It must be done in tailwind.config.js
-
 export const metadata = {
-  title: 'Sukrit AI - Wellness Portal',
-  description: 'Confidential AI and Psychologist Support System',
+  title: 'Sukrit - Mental Wellbeing Support',
+  description: 'Earlier, Safer Mental Wellbeing Support for Academic Institutions',
 };
 
 export default function RootLayout({ children }) {
+  const cookieStore = cookies();
+  const lang = cookieStore.get('lang')?.value === 'ar' ? 'ar' : 'en';
+  const dir = lang === 'ar' ? 'rtl' : 'ltr';
+
   return (
-    <html lang="en">
-      <body className="font-sans antialiased">
+    <html lang={lang} dir={dir}>
+      <body className="font-sans antialiased text-slate-900 dark:text-slate-100">
         {children}
       </body>
     </html>

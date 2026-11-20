@@ -1,51 +1,76 @@
 import { NextResponse } from 'next/server';
 import dbConnect from '@/lib/db';
 import User from '@/models/User';
+import bcrypt from 'bcryptjs';
+import { signToken, setAuthCookie } from '@/lib/auth';
+import { limitLoginAttempts } from '@/lib/rateLimit';
+import { sanitizeString, isValidObjectId } from '@/lib/validation';
 
 export async function POST(req) {
+    const rateLimitError = limitLoginAttempts(req);
+    if (rateLimitError) return rateLimitError;
+
     await dbConnect();
 
     try {
-        const { name, usn, instituteId } = await req.json();
+        const body = await req.json().catch(() => ({}));
+        const usn = sanitizeString(body.usn, 40);
+        const accessCode = sanitizeString(body.accessCode || body.password, 60);
+        const instituteId = sanitizeString(body.instituteId, 40);
 
-        // 1. Check all required fields (No password needed)
-        if (!name || !usn || !instituteId) {
-            return NextResponse.json({ message: 'Institute, Name, and USN are required' }, { status: 400 });
+        // Required credentials
+        if (!usn || !accessCode || !instituteId) {
+            return NextResponse.json(
+                { message: 'Institute, USN, and student access code are required.' }, 
+                { status: 400 }
+            );
         }
 
-        // 2. Find User by USN and Institute
-        // We ensure the student exists in that specific institute
+        if (!isValidObjectId(instituteId)) {
+            return NextResponse.json({ message: 'Invalid institute selected.' }, { status: 400 });
+        }
+
+        // Find Student by USN and Institute
         const user = await User.findOne({ 
-            usn: usn,
+            usn: usn.toUpperCase(),
             instituteId: instituteId,
-            role: 'student' // Explicitly check role
+            role: 'student'
+        }).select('+password');
+
+        if (!user || !user.password) {
+            return NextResponse.json({ message: 'Invalid USN or access code.' }, { status: 401 });
+        }
+
+        // Verify Access Code with bcrypt
+        const isValid = await bcrypt.compare(accessCode, user.password);
+        if (!isValid) {
+            return NextResponse.json({ message: 'Invalid USN or access code.' }, { status: 401 });
+        }
+
+        // Issue JWT & set HTTP-only cookie
+        const token = signToken({
+            userId: user._id,
+            role: 'student',
+            instituteId: user.instituteId
         });
 
-        if (!user) {
-            return NextResponse.json({ message: 'Student ID (USN) not found in this institute.' }, { status: 401 });
-        }
+        const safeUser = {
+            _id: user._id.toString(),
+            name: user.name,
+            role: 'student',
+            usn: user.usn,
+            instituteId: user.instituteId.toString()
+        };
 
-        // 3. Verify Name (Case-insensitive check)
-        // This acts as the "security" layer - they must know exactly how their name is registered
-        if (user.name.trim().toLowerCase() !== name.trim().toLowerCase()) {
-            return NextResponse.json({ message: 'Name does not match our records for this USN.' }, { status: 401 });
-        }
-
-        // 4. Success (No password check)
-        return NextResponse.json({ 
+        const response = NextResponse.json({ 
             message: 'Login successful', 
-            user: {
-                _id: user._id,
-                name: user.name,
-                role: 'student',
-                usn: user.usn,
-                instituteId: user.instituteId,
-                instituteName: user.instituteName
-            } 
+            user: safeUser 
         }, { status: 200 });
 
+        return setAuthCookie(response, token);
+
     } catch (error) {
-        console.error("Student Login Error:", error);
+        console.error('Student Login Error:', error);
         return NextResponse.json({ message: 'Server Error' }, { status: 500 });
     }
 }

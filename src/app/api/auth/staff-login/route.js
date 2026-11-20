@@ -1,71 +1,78 @@
 import { NextResponse } from 'next/server';
 import dbConnect from '@/lib/db';
 import User from '@/models/User';
-import bcrypt from 'bcryptjs'; // Imported successfully now!
+import bcrypt from 'bcryptjs';
+import { signToken, setAuthCookie } from '@/lib/auth';
+import { limitLoginAttempts } from '@/lib/rateLimit';
+import { sanitizeString, isValidObjectId } from '@/lib/validation';
 
 export async function POST(req) {
+    const rateLimitError = limitLoginAttempts(req);
+    if (rateLimitError) return rateLimitError;
+
     await dbConnect();
 
     try {
-        const body = await req.json();
-        const inputId = body.staffId || body.loginId; 
-        const { password, instituteId } = body;
+        const body = await req.json().catch(() => ({}));
+        const inputId = sanitizeString(body.staffId || body.loginId, 80);
+        const password = typeof body.password === 'string' ? body.password : null;
+        const instituteId = sanitizeString(body.instituteId, 40);
 
         if (!inputId || !password || !instituteId) {
-            return NextResponse.json({ message: 'Missing fields' }, { status: 400 });
+            return NextResponse.json({ message: 'Missing required credentials' }, { status: 400 });
         }
 
-        // 1. Find User & Get Password
+        if (!isValidObjectId(instituteId)) {
+            return NextResponse.json({ message: 'Invalid institute selection' }, { status: 400 });
+        }
+
+        // 1. Find Staff User in specific institute (prevent NoSQL injection by using sanitized strings)
         const user = await User.findOne({ 
-            $or: [{ staffId: inputId }, { loginId: inputId }, { email: inputId }]
+            $or: [{ loginId: inputId }, { email: inputId.toLowerCase() }],
+            instituteId: instituteId,
+            role: { $in: ['teacher', 'psychologist'] }
         }).select('+password'); 
 
-        if (!user) {
-            return NextResponse.json({ message: 'User ID not found' }, { status: 401 });
-        }
-
-        // 2. Check Institute
-        if (String(user.instituteId) !== String(instituteId)) {
-            return NextResponse.json({ message: 'Wrong Institute selected' }, { status: 401 });
-        }
-
-        // 3. Check Role
-        const role = user.role ? user.role.toLowerCase() : '';
-        if (!['teacher', 'psychologist', 'counselor'].includes(role)) {
-            return NextResponse.json({ message: 'Not a staff account' }, { status: 403 });
-        }
-
-        // 4. PASSWORD CHECK (Secure)
-        let isValid = false;
-
-        // Check A: Is it a Hashed Password? (Starts with $2b$)
-        if (user.password.startsWith('$2b$') || user.password.startsWith('$2a$')) {
-            isValid = await bcrypt.compare(password, user.password); // Unhash and check
-        } 
-        // Check B: Is it a Plain Text Password? (For legacy/test accounts)
-        else {
-            isValid = (user.password === password);
-        }
-
-        if (!isValid) {
-            console.log("❌ Password Mismatch for:", inputId);
+        if (!user || !user.password) {
             return NextResponse.json({ message: 'Invalid credentials' }, { status: 401 });
         }
 
-        // 5. Success
-        return NextResponse.json({ 
+        // 2. PASSWORD CHECK: strictly bcrypt only (no plaintext fallback)
+        let isValid = false;
+        try {
+            isValid = await bcrypt.compare(password, user.password);
+        } catch {
+            isValid = false;
+        }
+
+        if (!isValid) {
+            return NextResponse.json({ message: 'Invalid credentials' }, { status: 401 });
+        }
+
+        // 3. Issue Token & Set Cookie
+        const token = signToken({
+            userId: user._id,
+            role: user.role,
+            instituteId: user.instituteId
+        });
+
+        const safeUser = {
+            _id: user._id.toString(),
+            name: user.name,
+            role: user.role,
+            instituteId: user.instituteId.toString(),
+            loginId: user.loginId
+        };
+
+        const response = NextResponse.json({ 
             message: 'Login successful',
-            user: {
-                _id: user._id,
-                name: user.name,
-                role: user.role,
-                instituteId: user.instituteId,
-                staffId: user.staffId || user.loginId
-            }
+            user: safeUser
         }, { status: 200 });
 
+        return setAuthCookie(response, token);
+
     } catch (error) {
-        console.error("Login Error:", error);
+        console.error('Staff Login Error:', error);
         return NextResponse.json({ message: 'Server Error' }, { status: 500 });
     }
 }

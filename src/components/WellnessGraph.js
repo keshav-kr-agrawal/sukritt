@@ -50,13 +50,16 @@ export default function WellnessGraph({ sessions }) {
         : `M ${padding} ${getY(dataPoints[0].score)} L ${width - padding} ${getY(dataPoints[0].score)}`; // Flat line if only 1 point
 
     return (
-        <div className="bg-white p-6 rounded-2xl shadow-sm border border-gray-100">
-            <h3 className="font-bold text-gray-700 mb-4 flex items-center justify-between">
-                <span>Real-Time Wellness Trends</span>
-                <span className="text-xs font-normal bg-blue-50 text-blue-600 px-2 py-1 rounded-full">
-                    Based on your Clinical Grading
+        <div className="bg-white dark:bg-slate-900 p-6 rounded-2xl shadow-sm border border-gray-100 dark:border-slate-800">
+            <h3 className="font-bold text-gray-800 dark:text-gray-100 mb-2 flex items-center justify-between">
+                <span>Counsellor-rated severity (Clinical notes)</span>
+                <span className="text-xs font-normal bg-purple-50 dark:bg-purple-950/50 text-purple-700 dark:text-purple-300 px-2.5 py-1 rounded-full border border-purple-200 dark:border-purple-800">
+                    Practitioner Case Notes
                 </span>
             </h3>
+            <p className="text-xs text-gray-500 mb-4">
+                This chart reflects subjective practitioner triage levels recorded in consultation sessions. It is not the user&apos;s validated psychological wellbeing score.
+            </p>
             
             <div className="relative w-full overflow-hidden">
                 <svg viewBox={`0 0 ${width} ${height}`} className="w-full h-auto drop-shadow-lg">

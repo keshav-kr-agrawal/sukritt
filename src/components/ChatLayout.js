@@ -1,11 +1,13 @@
 "use client";
 
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import { 
     FaRobot, FaUserMd, FaSignOutAlt, FaBars, FaTimes, 
     FaChartLine, FaChalkboardTeacher, FaStethoscope, 
-    FaRegClock, FaEnvelopeOpenText, FaIdCard
+    FaRegClock, FaEnvelopeOpenText, FaIdCard, FaHeart, FaCog,
+    FaShieldAlt, FaGlobe
 } from 'react-icons/fa';
+import { getClientLanguage, setClientLanguage, t } from '@/lib/i18n';
 
 // --- Mood Definitions ---
 const MOODS_DEFINITIONS = [
@@ -32,12 +34,18 @@ export default function ChatLayout({
     user,           
     instituteName,  
     onLogout,       
+    onOpenSettings,
     activeTab,      // Passed from page.js
     setActiveTab,   // Passed from page.js
-    children        // The content from page.js (THIS IS THE FIX)
+    children        // The content from page.js
 }) {
     const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
     const [currentMood, setCurrentMood] = useState(MOODS_DEFINITIONS[1]); // Default: Calm
+    const [currentLang, setCurrentLang] = useState('en');
+
+    useEffect(() => {
+        setCurrentLang(getClientLanguage());
+    }, []);
 
     const theme = useMemo(() => COLOR_MAP[currentMood.primary] || COLOR_MAP.teal, [currentMood.primary]);
 
@@ -46,20 +54,23 @@ export default function ChatLayout({
         switch(role) {
             case 'student':
                 return [
-                    { id: 'AI', label: 'AI Support Chat', icon: <FaRobot /> },
-                    { id: 'COUNSELOR', label: 'Public Counselor List', icon: <FaUserMd /> },
-                    { id: 'PROFILE', label: 'My Profile', icon: <FaIdCard /> }
+                    { id: 'AI', label: t(currentLang, 'nav.aiChat'), icon: <FaRobot /> },
+                    { id: 'COUNSELOR', label: t(currentLang, 'nav.publicCounselorList'), icon: <FaUserMd /> },
+                    { id: 'PROFILE', label: t(currentLang, 'nav.myProfile'), icon: <FaIdCard /> }
                 ];
             case 'teacher':
                 return [
-                    { id: 'AI', label: 'Staff Wellness AI', icon: <FaRobot /> },
-                    { id: 'COUNSELOR', label: 'Consult Psychologist', icon: <FaChalkboardTeacher /> }
+                    { id: 'AI', label: t(currentLang, 'nav.staffAi'), icon: <FaRobot /> },
+                    { id: 'WELLBEING', label: t(currentLang, 'nav.myWellbeing'), icon: <FaHeart /> },
+                    { id: 'COUNSELOR', label: t(currentLang, 'nav.consultPsychologist'), icon: <FaChalkboardTeacher /> }
                 ];
             case 'psychologist':
                 return [
-                    { id: 'QUEUE', label: 'Counseling Inbox', icon: <FaEnvelopeOpenText /> },
-                    { id: 'GRAPH', label: 'Wellness Analytics', icon: <FaChartLine /> },
-                    { id: 'AI', label: 'Counselor Assistant', icon: <FaStethoscope /> }
+                    { id: 'QUEUE', label: t(currentLang, 'nav.counselingInbox'), icon: <FaEnvelopeOpenText /> },
+                    { id: 'REFERRALS', label: t(currentLang, 'nav.referralBoard'), icon: <FaUserMd /> },
+                    { id: 'GRAPH', label: t(currentLang, 'nav.wellnessAnalytics'), icon: <FaChartLine /> },
+                    { id: 'IMPACT_SAFETY', label: t(currentLang, 'nav.impactSafety'), icon: <FaShieldAlt /> },
+                    { id: 'AI', label: t(currentLang, 'nav.counselorAssistant'), icon: <FaStethoscope /> }
                 ];
             default:
                 return [];
@@ -95,8 +106,17 @@ export default function ChatLayout({
                     ))}
                 </nav>
 
-                <div className="p-4 border-t border-white/10">
-                    <button onClick={onLogout} className="w-full flex items-center gap-3 px-4 py-3 rounded-xl text-red-200 hover:bg-red-600 hover:text-white transition-colors text-sm font-bold">
+                <div className="p-4 border-t border-white/10 space-y-1">
+                    {onOpenSettings && (
+                        <button
+                            type="button"
+                            onClick={onOpenSettings}
+                            className="w-full flex items-center gap-3 px-4 py-2.5 rounded-xl text-white/80 hover:bg-white/10 hover:text-white transition-colors text-xs font-bold"
+                        >
+                            <FaCog /> Privacy &amp; Consent
+                        </button>
+                    )}
+                    <button onClick={onLogout} className="w-full flex items-center gap-3 px-4 py-2.5 rounded-xl text-red-200 hover:bg-red-600 hover:text-white transition-colors text-xs font-bold">
                         <FaSignOutAlt /> Logout
                     </button>
                 </div>
@@ -127,14 +147,28 @@ export default function ChatLayout({
                         ))}
                     </div>
 
-                    {/* User Profile */}
-                    <div className="hidden sm:flex items-center gap-3">
-                        <div className="text-right">
-                            <div className="text-sm font-bold text-gray-700">{user?.name}</div>
-                            <span className={`text-[10px] px-2 py-0.5 rounded-full text-white font-bold uppercase ${currentMood.priority === 'Emergency' ? 'bg-red-500' : theme.activeItem}`}>{role}</span>
-                        </div>
-                        <div className={`w-10 h-10 rounded-full flex items-center justify-center text-white font-bold text-lg shadow-sm ${theme.activeItem}`}>
-                            {user?.name?.charAt(0).toUpperCase()}
+                    {/* Actions & Profile */}
+                    <div className="flex items-center gap-3">
+                        {/* Language Switcher */}
+                        <button
+                            type="button"
+                            onClick={() => setClientLanguage(currentLang === 'ar' ? 'en' : 'ar')}
+                            className="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold bg-white/70 hover:bg-white text-slate-800 shadow-sm border border-slate-200 transition-all hover:scale-105 focus:outline-none focus:ring-2 focus:ring-purple-500"
+                            aria-label="Toggle language between English and Arabic"
+                        >
+                            <FaGlobe className="text-purple-600" />
+                            <span>{currentLang === 'ar' ? 'English' : 'العربية'}</span>
+                        </button>
+
+                        {/* User Profile */}
+                        <div className="hidden sm:flex items-center gap-3">
+                            <div className="text-right">
+                                <div className="text-sm font-bold text-gray-700">{user?.name}</div>
+                                <span className={`text-[10px] px-2 py-0.5 rounded-full text-white font-bold uppercase ${currentMood.priority === 'Emergency' ? 'bg-red-500' : theme.activeItem}`}>{role}</span>
+                            </div>
+                            <div className={`w-10 h-10 rounded-full flex items-center justify-center text-white font-bold text-lg shadow-sm ${theme.activeItem}`}>
+                                {user?.name?.charAt(0).toUpperCase()}
+                            </div>
                         </div>
                     </div>
                 </header>

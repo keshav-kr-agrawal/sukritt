@@ -1,33 +1,40 @@
-import { NextResponse } from "next/server";
-import connectDB from "@/lib/db";
-import User from "@/models/User";
+import { NextResponse } from 'next/server';
+import connectDB from '@/lib/db';
+import User from '@/models/User';
+import { requireAuth } from '@/lib/auth';
+import { sanitizeString } from '@/lib/validation';
 
 export async function POST(req) {
-  try {
-    const { email, name, usn } = await req.json();
+    const { auth, error } = requireAuth(req, ['institute']);
+    if (error) return error;
 
-    // 1. Connect to Database
-    await connectDB();
+    try {
+        const body = await req.json();
+        const { name, usn } = body;
 
-    // 2. Find the institute by email and update their Name/USNs
-    const updatedUser = await User.findOneAndUpdate(
-      { email },
-      { name, usn }, // The new data
-      { new: true }  // Return the updated user so the dashboard updates immediately
-    );
+        const updateData = {};
+        if (name) updateData.name = sanitizeString(name);
+        if (usn) updateData.usn = sanitizeString(usn);
 
-    if (!updatedUser) {
-      return NextResponse.json({ message: "Institute not found" }, { status: 404 });
+        await connectDB();
+
+        const updatedUser = await User.findByIdAndUpdate(
+            auth.userId,
+            updateData,
+            { new: true }
+        ).select('-password');
+
+        if (!updatedUser) {
+            return NextResponse.json({ message: 'Institute not found' }, { status: 404 });
+        }
+
+        return NextResponse.json({ 
+            message: 'Profile Updated', 
+            user: { name: updatedUser.name, email: updatedUser.email, usn: updatedUser.usn } 
+        }, { status: 200 });
+
+    } catch (err) {
+        console.error('UPDATE ERROR:', err);
+        return NextResponse.json({ message: 'Update Failed', error: err.message }, { status: 500 });
     }
-
-    // 3. Send back the success message and new data
-    return NextResponse.json({ 
-      message: "Profile Updated", 
-      user: { name: updatedUser.name, email: updatedUser.email, usn: updatedUser.usn } 
-    }, { status: 200 });
-
-  } catch (error) {
-    console.error("UPDATE ERROR:", error);
-    return NextResponse.json({ message: "Update Failed", error: error.message }, { status: 500 });
-  }
 }

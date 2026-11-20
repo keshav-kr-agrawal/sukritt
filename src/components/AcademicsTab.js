@@ -1,5 +1,5 @@
 "use client";
-import { useState, useCallback } from "react";
+import { useState, useEffect, useCallback } from "react";
 import {
     FaUserGraduate, FaUpload, FaSpinner, FaCheckCircle, FaExclamationTriangle,
     FaTimes, FaFileUpload, FaPlusCircle, FaTrash, FaBook, FaCalendarAlt,
@@ -51,7 +51,7 @@ function StudentProfilePanel({ student, onClose }) {
     const [records, setRecords] = useState(null);
     const [loading, setLoading] = useState(true);
 
-    useState(() => {
+    useEffect(() => {
         fetch(`/api/institute/student-profile?studentId=${student._id}`)
             .then(r => r.json())
             .then(d => { setRecords(d.academicRecords || []); setLoading(false); })

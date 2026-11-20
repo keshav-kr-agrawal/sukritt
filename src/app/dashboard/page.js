@@ -1,27 +1,18 @@
 "use client";
 
-// ============================================================================
-// File: src/app/dashboard/page.js
-// Description: Institute Admin Dashboard (Full Production Version)
-// Features: 
-//   - Manual Entry & CSV Bulk Upload (Student/Staff)
-//   - Database Repair Tool (Fixes "Email already exists" Index Errors)
-//   - Password Visibility Toggle
-//   - Real-time Updates & Delete Account
-//   - Robust Error Handling & UI Feedback
-// ============================================================================
-
 import { useState, useEffect, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import { 
     FaUserPlus, FaUserGraduate, FaSignOutAlt, FaCog, 
     FaChartLine, FaUsers, FaBuilding, FaSpinner, 
     FaTrash, FaEdit, FaCheckCircle, FaExclamationTriangle,
-    FaIdCard, FaLock, FaSave, FaFileUpload, FaWrench, FaTimes
+    FaIdCard, FaLock, FaSave, FaFileUpload, FaTimes, FaBars,
+    FaKey, FaDownload, FaCopy, FaShieldAlt
 } from "react-icons/fa";
 import PasswordInput from "@/components/PasswordInput";
 import AcademicsTab from "@/components/AcademicsTab";
 import RiskAnalyticsGraph from "@/components/RiskAnalyticsGraph";
+import ImpactSafetyDashboard from "@/components/ImpactSafetyDashboard";
 
 export default function InstituteDashboard() {
     // ------------------------------------------------------------------------
@@ -31,6 +22,7 @@ export default function InstituteDashboard() {
     const [user, setUser] = useState(null);
     const [loading, setLoading] = useState(true);
     const [activeTab, setActiveTab] = useState('student'); 
+    const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
 
     // --- Data Lists ---
     const [studentList, setStudentList] = useState([]);
@@ -43,59 +35,78 @@ export default function InstituteDashboard() {
     // --- Forms (CSV) ---
     const [csvMode, setCsvMode] = useState(false);
     const [csvText, setCsvText] = useState("");
-
-    // --- Status Messages ---
     const [statusMsg, setStatusMsg] = useState({ type: '', text: '' });
+
+    // --- One-Time Credentials Modal ---
+    const [oneTimeCredentials, setOneTimeCredentials] = useState([]);
+    const [showCredentialsModal, setShowCredentialsModal] = useState(false);
 
     // --- Settings & Modals ---
     const [settings, setSettings] = useState({
         teacherPrefix: 'TCHR',
         psychPrefix: 'PSYCH',
-        defaultStudentPass: 'student123'
     });
     const [settingsStatus, setSettingsStatus] = useState(null);
     const [showDeleteModal, setShowDeleteModal] = useState(false);
+    const [deletePassword, setDeletePassword] = useState('');
     const [deleteConfirmText, setDeleteConfirmText] = useState('');
+    const [deleteLoading, setDeleteLoading] = useState(false);
 
     // ------------------------------------------------------------------------
     // 2. INITIALIZATION & DATA FETCHING
     // ------------------------------------------------------------------------
     useEffect(() => {
-        const storedUser = localStorage.getItem("instituteUser");
-        if (storedUser) {
+        async function checkAuth() {
             try {
-                const parsed = JSON.parse(storedUser);
-                // Ensure we have a valid ID reference
-                if (!parsed._id && parsed.id) parsed._id = parsed.id;
-                setUser(parsed);
-            } catch (e) {
-                // Corrupt data, force logout
-                localStorage.removeItem("instituteUser");
+                const res = await fetch('/api/auth/me');
+                if (!res.ok) {
+                    localStorage.removeItem("instituteUser");
+                    router.push("/login");
+                    return;
+                }
+                const data = await res.json();
+                const u = data.user;
+                if (!u || u.role !== 'institute') {
+                    router.push("/login");
+                    return;
+                }
+                setUser(u);
+
+                // Fetch institute settings
+                fetch('/api/institute/details')
+                    .then(r => r.json())
+                    .then(d => {
+                        if (d.institute) {
+                            setSettings({
+                                teacherPrefix: d.institute.teacherIdFormat || 'TCHR',
+                                psychPrefix: d.institute.psychologistIdFormat || 'PSYCH',
+                            });
+                        }
+                    })
+                    .catch(() => {});
+            } catch (err) {
+                console.error("Auth check failed:", err);
                 router.push("/login");
+            } finally {
+                setLoading(false);
             }
-        } else {
-            // No user found
-            router.push("/login");
         }
-        setLoading(false);
+        checkAuth();
     }, [router]);
 
     // --- Data Refresh Function ---
     const refreshData = useCallback(async () => {
-        if (!user?._id) return;
-        
-        const timestamp = Date.now(); // Cache buster
-        
+        const timestamp = Date.now();
         try {
             // 1. Fetch Students
-            const stuRes = await fetch(`/api/institute/student-list?instituteId=${user._id}&t=${timestamp}`);
+            const stuRes = await fetch(`/api/institute/student-list?t=${timestamp}`);
             if (stuRes.ok) {
                 const data = await stuRes.json();
                 setStudentList(data.students || []);
             }
 
             // 2. Fetch Staff
-            const staffRes = await fetch(`/api/institute/staff-list?instituteId=${user._id}&t=${timestamp}`);
+            const staffRes = await fetch(`/api/institute/staff-list?t=${timestamp}`);
             if (staffRes.ok) {
                 const data = await staffRes.json();
                 setStaffList(data.staff || []);
@@ -103,14 +114,19 @@ export default function InstituteDashboard() {
         } catch (err) {
             console.error("Data refresh failed:", err);
         }
-    }, [user]);
+    }, []);
 
     // Trigger fetch when user is loaded
     useEffect(() => {
         if (user) refreshData();
     }, [user, refreshData]);
 
-    const handleLogout = () => {
+    const handleLogout = async () => {
+        try {
+            await fetch('/api/auth/logout', { method: 'POST' });
+        } catch (err) {
+            console.error('Logout error:', err);
+        }
         localStorage.removeItem('instituteUser');
         router.push('/login');
     };
@@ -119,72 +135,32 @@ export default function InstituteDashboard() {
     // 3. CORE HANDLERS
     // ------------------------------------------------------------------------
 
-    // --- Database Repair (Fixes "User already exists" / "Email required") ---
-    const handleRepairDB = async () => {
-        if(!confirm("This will fix database index errors (like 'Email already exists' or 'Duplicate Key'). Continue?")) return;
-        
-        setStatusMsg({ type: 'loading', text: 'Repairing Database Indexes...' });
-        try {
-            const res = await fetch('/api/repair');
-            const data = await res.json();
-            
-            if(res.ok) {
-                alert(data.message);
-                setStatusMsg({ type: 'success', text: "Database Repaired Successfully!" });
-                setTimeout(() => setStatusMsg({ type: '', text: '' }), 5000);
-            } else {
-                alert("Repair failed: " + data.error);
-                setStatusMsg({ type: 'error', text: "Repair Failed: " + data.error });
-            }
-        } catch(e) { 
-            alert("Repair connection failed."); 
-            setStatusMsg({ type: 'error', text: "Repair connection failed." });
-        }
-    };
-
     // --- Universal Submit Handler (Manual & CSV) ---
     const handleSubmit = async (e, type) => {
         e.preventDefault();
         setStatusMsg({ type: 'loading', text: 'Processing...' });
 
         let entries = [];
-        let role = '';
+        let role = type === 'student' ? 'student' : manualStaff.role;
 
-        // Prepare Data based on Type (Student/Staff) and Mode (Manual/CSV)
-        if (type === 'student') {
-            role = 'student';
-            if (csvMode) {
-                // Parse CSV: Name, USN
-                entries = csvText.split('\n').map(line => {
-                    const parts = line.split(',');
-                    if (parts.length >= 2) {
-                        const name = parts[0].trim();
-                        const usn = parts[1].trim();
-                        if (name && usn) return { name, usn: usn.toUpperCase() };
-                    }
-                    return null;
-                }).filter(Boolean);
-            } else {
+        // PARSE CSV OR GET MANUAL DATA
+        if (csvMode) {
+            const lines = csvText.trim().split("\n");
+            entries = lines.map(line => {
+                const parts = line.split(",").map(item => item.trim());
+                if (type === 'student') {
+                    return { name: parts[0], usn: parts[1] };
+                } else {
+                    return { name: parts[0], password: parts[1] };
+                }
+            }).filter(item => item.name && (item.usn || item.password));
+        } else {
+            if (type === 'student') {
                 if (!manualStudent.name || !manualStudent.usn) {
                     setStatusMsg({ type: 'error', text: 'Name and USN are required.' });
                     return;
                 }
-                entries = [{ name: manualStudent.name, usn: manualStudent.usn.toUpperCase() }];
-            }
-        } else {
-            // Staff
-            role = manualStaff.role;
-            if (csvMode) {
-                // Parse CSV: Name, Password
-                entries = csvText.split('\n').map(line => {
-                    const parts = line.split(',');
-                    if (parts.length >= 2) {
-                        const name = parts[0].trim();
-                        const password = parts[1].trim();
-                        if (name && password) return { name, password };
-                    }
-                    return null;
-                }).filter(Boolean);
+                entries = [{ name: manualStudent.name, usn: manualStudent.usn }];
             } else {
                 if (!manualStaff.name || !manualStaff.password) {
                     setStatusMsg({ type: 'error', text: 'Name and Password are required.' });
@@ -204,7 +180,6 @@ export default function InstituteDashboard() {
                 method: "POST",
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
-                    instituteId: user._id,
                     role: role,
                     entries: entries
                 })
@@ -221,7 +196,7 @@ export default function InstituteDashboard() {
                     return;
                 }
 
-                // Show success; include first error if partial failure
+                // Show success message
                 const partialNote = errors.length ? ` (some skipped: ${errors[0]})` : '';
                 setStatusMsg({ type: 'success', text: `Success! Added ${count} users${partialNote}.` });
                 
@@ -230,6 +205,12 @@ export default function InstituteDashboard() {
                 setManualStaff({ ...manualStaff, name: '', password: '' });
                 setCsvText("");
                 
+                // Show one-time credentials table for access codes / passwords
+                if (data.credentials && data.credentials.length > 0) {
+                    setOneTimeCredentials(data.credentials);
+                    setShowCredentialsModal(true);
+                }
+
                 // Refresh Data Immediately
                 await refreshData();
                 
@@ -243,33 +224,109 @@ export default function InstituteDashboard() {
         }
     };
 
+    // --- Reset Student Access Code ---
+    const handleResetAccessCode = async (student) => {
+        if (!confirm(`Reset access code for ${student.name} (${student.usn})? The previous code will become invalid immediately.`)) return;
+
+        try {
+            const res = await fetch('/api/institute/reset-student-code', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ studentId: student._id }),
+            });
+
+            const data = await res.json();
+            if (res.ok) {
+                setOneTimeCredentials([{
+                    name: data.name,
+                    usn: data.usn,
+                    accessCode: data.accessCode,
+                    role: 'student',
+                }]);
+                setShowCredentialsModal(true);
+            } else {
+                alert(data.message || 'Failed to reset access code.');
+            }
+        } catch (err) {
+            alert('Error resetting access code.');
+        }
+    };
+
+    // --- Download Credentials CSV (Blob) ---
+    const downloadCredentialsCSV = () => {
+        if (!oneTimeCredentials.length) return;
+        const headers = "Name,USN/Identifier,AccessCode/Password,Role\n";
+        const rows = oneTimeCredentials.map(c => 
+            `"${c.name}","${c.usn || c.loginId || ''}","${c.accessCode || c.password || ''}","${c.role || ''}"`
+        ).join("\n");
+        const blob = new Blob([headers + rows], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.setAttribute("href", url);
+        link.setAttribute("download", `sukrit_confidential_credentials_${Date.now()}.csv`);
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+    };
+
     // --- Save Settings ---
     const handleSettingsSave = async (e) => {
         e.preventDefault();
         setSettingsStatus('saving');
-        // Placeholder for API call to save settings
-        await new Promise(r => setTimeout(r, 1000));
-        setSettingsStatus('success');
-        setTimeout(() => setSettingsStatus(null), 3000);
+
+        try {
+            const res = await fetch('/api/institute/update-profile', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    teacherIdFormat: settings.teacherPrefix,
+                    psychologistIdFormat: settings.psychPrefix,
+                }),
+            });
+
+            const data = await res.json();
+            if (res.ok) {
+                setSettingsStatus('success');
+                setTimeout(() => setSettingsStatus(null), 3000);
+            } else {
+                setSettingsStatus('error');
+                alert(data.message || 'Failed to save settings.');
+                setTimeout(() => setSettingsStatus(null), 4000);
+            }
+        } catch (err) {
+            setSettingsStatus('error');
+            alert('Network error saving settings.');
+        }
     };
 
     // --- Delete Institute ---
     const handleDeleteInstitute = async () => {
         if (deleteConfirmText !== "DELETE") return;
-        
+        if (!deletePassword) {
+            alert("Please enter your admin password to confirm account deletion.");
+            return;
+        }
+
+        setDeleteLoading(true);
         try {
-            const res = await fetch(`/api/institute/delete-account?id=${user._id}`, {
-                method: 'DELETE'
+            const res = await fetch('/api/institute/delete-account', {
+                method: 'DELETE',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ password: deletePassword }),
             });
 
+            const data = await res.json();
             if (res.ok) {
-                alert("Institute deleted successfully.");
-                handleLogout();
+                alert("Institute account deleted successfully.");
+                localStorage.removeItem('instituteUser');
+                router.push('/login');
             } else {
-                alert("Failed to delete institute.");
+                alert(data.message || "Failed to delete institute.");
             }
         } catch (e) {
             alert("Error deleting account.");
+        } finally {
+            setDeleteLoading(false);
         }
     };
 
@@ -313,56 +370,88 @@ export default function InstituteDashboard() {
         }
     };
 
-    if (loading) return <div className="flex h-screen items-center justify-center font-bold text-indigo-800 text-xl">Loading Portal...</div>;
+    if (loading) {
+        return (
+            <div className="flex h-screen items-center justify-center font-bold text-indigo-800 text-xl gap-2">
+                <FaSpinner className="animate-spin text-indigo-600" /> Loading Portal...
+            </div>
+        );
+    }
 
     // ------------------------------------------------------------------------
     // 4. RENDER UI
     // ------------------------------------------------------------------------
     return (
-        <div className="min-h-screen bg-gray-50 flex font-sans">
+        <div className="min-h-screen bg-gray-50 flex flex-col md:flex-row font-sans">
             
-            {/* Sidebar Navigation */}
-            <aside className="w-64 bg-[#313a90] text-white flex flex-col shadow-xl z-10 sticky top-0 h-screen transition-all">
-                <div className="p-6 flex items-center gap-3 border-b border-indigo-800">
-                    <div className="bg-white/20 p-2 rounded text-white shadow-sm"><FaBuilding size={20} /></div>
-                    <div>
-                        <span className="block font-bold text-lg leading-tight">Admin Portal</span>
-                        <span className="text-xs text-indigo-300">Institute Manager</span>
+            {/* Mobile Header Bar */}
+            <div className="md:hidden flex items-center justify-between p-4 bg-[#313a90] text-white shadow-md z-20">
+                <div className="flex items-center gap-3">
+                    <button 
+                        onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)} 
+                        className="p-1.5 rounded-lg hover:bg-white/10"
+                    >
+                        <FaBars size={22} />
+                    </button>
+                    <span className="font-bold text-base">Admin Portal</span>
+                </div>
+                <div className="text-xs text-indigo-200 truncate max-w-[150px]">{user?.name}</div>
+            </div>
+
+            {/* Sidebar Navigation (Collapsible on Mobile) */}
+            <aside className={`w-64 bg-[#313a90] text-white flex-shrink-0 flex flex-col shadow-xl z-30 transition-all duration-300 ${isMobileMenuOpen ? 'fixed inset-y-0 left-0 h-full' : 'hidden'} md:sticky md:top-0 md:h-screen md:flex`}>
+                <div className="p-6 flex items-center justify-between border-b border-indigo-800">
+                    <div className="flex items-center gap-3">
+                        <div className="bg-white/20 p-2 rounded text-white shadow-sm"><FaBuilding size={20} /></div>
+                        <div>
+                            <span className="block font-bold text-lg leading-tight">Admin Portal</span>
+                            <span className="text-xs text-indigo-300">Institute Manager</span>
+                        </div>
                     </div>
+                    <button className="md:hidden text-white/70 hover:text-white" onClick={() => setIsMobileMenuOpen(false)}>
+                        <FaTimes size={18} />
+                    </button>
                 </div>
                 
                 <nav className="flex-1 px-4 py-6 space-y-2 overflow-y-auto">
                     <button 
-                        onClick={()=>{setActiveTab('student'); setCsvMode(false); setStatusMsg({});}} 
+                        onClick={()=>{ setActiveTab('student'); setCsvMode(false); setStatusMsg({ type: '', text: '' }); setIsMobileMenuOpen(false); }} 
                         className={`w-full flex items-center gap-3 px-4 py-3 rounded-lg text-left transition-all ${activeTab==='student'?'bg-[#4e58b5] border-l-4 border-orange-400 shadow-md text-white':'text-indigo-100 hover:bg-white/10'}`}
                     >
                         <FaUserGraduate /> Students
                     </button>
                     
                     <button 
-                        onClick={()=>{setActiveTab('staff'); setCsvMode(false); setStatusMsg({});}} 
-                        className={`w-full flex items-center gap-3 px-4 py-3 rounded-lg text-left transition-all ${activeTab==='staff'?'bg-white/20 shadow-inner text-white':'text-indigo-100 hover:bg-white/10'}`}
+                        onClick={()=>{ setActiveTab('staff'); setCsvMode(false); setStatusMsg({ type: '', text: '' }); setIsMobileMenuOpen(false); }} 
+                        className={`w-full flex items-center gap-3 px-4 py-3 rounded-lg text-left transition-all ${activeTab==='staff'?'bg-[#4e58b5] border-l-4 border-orange-400 shadow-md text-white':'text-indigo-100 hover:bg-white/10'}`}
                     >
                         <FaUsers /> Staff
                     </button>
                     
                     <button 
-                        onClick={() => setActiveTab('wellness')} 
-                        className={`w-full flex items-center gap-3 px-4 py-3 rounded-lg text-left transition-all ${activeTab === 'wellness' ? 'bg-white/20 text-white' : 'text-indigo-100 hover:bg-white/10'}`}
+                        onClick={() => { setActiveTab('wellness'); setIsMobileMenuOpen(false); }} 
+                        className={`w-full flex items-center gap-3 px-4 py-3 rounded-lg text-left transition-all ${activeTab === 'wellness' ? 'bg-[#4e58b5] border-l-4 border-orange-400 shadow-md text-white' : 'text-indigo-100 hover:bg-white/10'}`}
                     >
                         <FaChartLine /> Wellness Report
                     </button>
 
+                    <button 
+                        onClick={() => { setActiveTab('impactSafety'); setIsMobileMenuOpen(false); }} 
+                        className={`w-full flex items-center gap-3 px-4 py-3 rounded-lg text-left transition-all ${activeTab === 'impactSafety' ? 'bg-[#4e58b5] border-l-4 border-orange-400 shadow-md text-white' : 'text-indigo-100 hover:bg-white/10'}`}
+                    >
+                        <FaShieldAlt /> Impact & Safety
+                    </button>
+
                     <button
-                        onClick={() => setActiveTab('academics')}
-                        className={`w-full flex items-center gap-3 px-4 py-3 rounded-lg text-left transition-all ${activeTab === 'academics' ? 'bg-white/20 text-white' : 'text-indigo-100 hover:bg-white/10'}`}
+                        onClick={() => { setActiveTab('academics'); setIsMobileMenuOpen(false); }}
+                        className={`w-full flex items-center gap-3 px-4 py-3 rounded-lg text-left transition-all ${activeTab === 'academics' ? 'bg-[#4e58b5] border-l-4 border-orange-400 shadow-md text-white' : 'text-indigo-100 hover:bg-white/10'}`}
                     >
                         <FaUserGraduate /> Academics
                     </button>
                     
                     <button 
-                        onClick={() => setActiveTab('settings')} 
-                        className={`w-full flex items-center gap-3 px-4 py-3 rounded-lg text-left transition-all ${activeTab === 'settings' ? 'bg-white/20 text-white' : 'text-indigo-100 hover:bg-white/10'}`}
+                        onClick={() => { setActiveTab('settings'); setIsMobileMenuOpen(false); }} 
+                        className={`w-full flex items-center gap-3 px-4 py-3 rounded-lg text-left transition-all ${activeTab === 'settings' ? 'bg-[#4e58b5] border-l-4 border-orange-400 shadow-md text-white' : 'text-indigo-100 hover:bg-white/10'}`}
                     >
                         <FaCog /> Settings
                     </button>
@@ -377,36 +466,36 @@ export default function InstituteDashboard() {
             </aside>
 
             {/* Main Content Area */}
-            <main className="flex-1 p-8 overflow-y-auto">
+            <main className="flex-1 p-4 md:p-8 overflow-y-auto">
                 
                 {/* ---------------- STUDENT TAB ---------------- */}
                 {activeTab === 'student' && (
                     <div className="animate-fadeIn max-w-6xl mx-auto">
                         <div className="flex justify-between items-center mb-6">
                             <div>
-                                <h1 className="text-3xl font-bold text-gray-800">Student Management</h1>
-                                <p className="text-gray-500 text-sm">Manage student records and access.</p>
+                                <h1 className="text-3xl font-bold text-gray-800">Student Directory</h1>
+                                <p className="text-gray-500 text-sm">Add students and generate confidential access codes.</p>
                             </div>
                             <button 
                                 onClick={()=>setCsvMode(!csvMode)} 
-                                className={`flex items-center gap-2 px-4 py-2 rounded-lg font-bold border transition-all ${csvMode ? 'bg-gray-200 text-gray-700 border-gray-300' : 'bg-indigo-50 text-indigo-600 border-indigo-200 hover:bg-indigo-100'}`}
+                                className={`flex items-center gap-2 px-4 py-2 rounded-lg font-bold border transition-all ${csvMode ? 'bg-gray-200 text-gray-700 border-gray-300' : 'bg-orange-50 text-orange-600 border-orange-200 hover:bg-orange-100'}`}
                             >
                                 {csvMode ? <FaUserPlus/> : <FaFileUpload/>} 
                                 {csvMode ? "Switch to Manual Entry" : "Bulk Upload via CSV"}
                             </button>
                         </div>
 
-                        {/* Input Area */}
-                        <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-6 mb-6 transition-all">
+                        {/* Input Box */}
+                        <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-6 mb-6">
                             <h3 className="text-lg font-bold text-gray-800 mb-4 flex gap-2 items-center">
-                                <span className="bg-orange-100 text-orange-600 p-1.5 rounded text-sm">{csvMode ? <FaFileUpload/> : "➕"}</span> 
-                                {csvMode ? "Bulk CSV Upload" : "Add New Student"}
+                                <span className="bg-orange-100 text-orange-600 p-1.5 rounded text-sm">{csvMode ? <FaFileUpload/> : "➕"}</span>
+                                {csvMode ? "Bulk CSV Upload" : "Add Student"}
                             </h3>
-                            
+
                             {csvMode ? (
                                 <div className="space-y-4 animate-fadeIn">
                                     <div className="bg-blue-50 p-3 rounded-lg border border-blue-100 text-sm text-blue-800">
-                                        <strong>Format:</strong> <code>Name, USN</code> (One entry per line)<br/>
+                                        <strong>Format:</strong> <code>Name, USN</code> (One per line). Each student receives an 8-character access code.<br/>
                                         <strong>Example:</strong><br/>
                                         <code>Rahul Kumar, 1BI21CS001</code><br/>
                                         <code>Priya Sharma, 1BI21CS002</code>
@@ -493,7 +582,15 @@ export default function InstituteDashboard() {
                                                     <td className="p-4"><span className="bg-green-100 text-green-700 px-2 py-1 rounded-full text-xs font-bold border border-green-200">{s.status || 'Active'}</span></td>
                                                     <td className="p-4 text-right">
                                                         <button
+                                                            onClick={() => handleResetAccessCode(s)}
+                                                            title="Reset Access Code"
+                                                            className="text-gray-400 hover:text-indigo-600 transition-colors p-2 inline-flex items-center gap-1 text-xs font-semibold mr-2"
+                                                        >
+                                                            <FaKey /> Reset Code
+                                                        </button>
+                                                        <button
                                                             onClick={() => handleDeleteStudent(s._id)}
+                                                            title="Delete Student"
                                                             className="text-gray-400 hover:text-red-500 transition-colors p-2"
                                                         >
                                                             <FaTrash/>
@@ -550,7 +647,7 @@ export default function InstituteDashboard() {
                                         <strong>Format:</strong> <code>Name, Password</code> (One per line). Login IDs are auto-generated.<br/>
                                         <strong>Example:</strong><br/>
                                         <code>Dr. Smith, SecurePass123</code><br/>
-                                        <code>Ms. Jane Doe, welcome@2025</code>
+                                        <code>Ms. Jane Doe, Welcome@2025</code>
                                     </div>
                                     <textarea 
                                         className="w-full border p-3 rounded-lg font-mono text-sm h-40 focus:ring-2 focus:ring-indigo-500 outline-none transition-shadow" 
@@ -578,7 +675,7 @@ export default function InstituteDashboard() {
                                             onChange={e=>setManualStaff({...manualStaff, password: e.target.value})} 
                                             className="mt-0" 
                                             leftIcon={null} 
-                                            placeholder="Set Password"
+                                            placeholder="Min 8 chars, letter + number"
                                         />
                                     </div>
                                 </div>
@@ -640,7 +737,6 @@ export default function InstituteDashboard() {
                                                         </span>
                                                     </td>
                                                     <td className="p-4 text-right flex justify-end gap-2">
-                                                        <button className="text-gray-400 hover:text-blue-500 transition-colors p-2"><FaEdit/></button>
                                                         <button
                                                             onClick={() => handleDeleteStaff(s._id)}
                                                             className="text-gray-400 hover:text-red-500 transition-colors p-2"
@@ -670,9 +766,16 @@ export default function InstituteDashboard() {
                             <h1 className="text-3xl font-bold text-gray-800 flex items-center gap-3">
                                 <FaChartLine className="text-green-500" /> Student Wellness & Risk Analytics
                             </h1>
-                            <p className="text-sm text-gray-500 mt-1">Based on student self-assessments combined with academic performance data.</p>
+                            <p className="text-sm text-gray-500 mt-1">Privacy-preserving aggregate metrics. Individual data is never visible to the institution.</p>
                         </div>
                         <RiskAnalyticsGraph instituteId={user?._id} />
+                    </div>
+                )}
+
+                {/* ---------------- IMPACT & SAFETY MONITORING TAB ---------------- */}
+                {activeTab === 'impactSafety' && (
+                    <div className="max-w-6xl mx-auto animate-fadeIn">
+                        <ImpactSafetyDashboard isPsychologistView={false} />
                     </div>
                 )}
                 
@@ -680,20 +783,16 @@ export default function InstituteDashboard() {
                  {activeTab === 'settings' && (
                     <div className="max-w-4xl mx-auto animate-fadeIn">
                         <div className="flex justify-between items-center mb-8">
-                            <h1 className="text-3xl font-bold text-gray-800 flex items-center gap-3"><FaCog className="text-gray-600"/> System Settings</h1>
-                            
-                            {/* REPAIR BUTTON: FIXES DATABASE INDEX ERRORS */}
-                            <button 
-                                onClick={handleRepairDB} 
-                                className="bg-blue-50 text-blue-700 px-5 py-2.5 rounded-lg font-bold hover:bg-blue-100 flex items-center gap-2 transition-colors border border-blue-200 shadow-sm"
-                            >
-                                <FaWrench/> Repair Database
-                            </button>
+                            <h1 className="text-3xl font-bold text-gray-800 flex items-center gap-3">
+                                <FaCog className="text-gray-600"/> System Settings
+                            </h1>
                         </div>
 
                         {/* Profile */}
                         <div className="bg-white p-6 rounded-xl shadow-sm border border-gray-200 mb-6">
-                            <h3 className="text-lg font-bold text-gray-800 mb-4 flex items-center gap-2 border-b pb-3"><FaBuilding className="text-indigo-600"/> Institute Profile</h3>
+                            <h3 className="text-lg font-bold text-gray-800 mb-4 flex items-center gap-2 border-b pb-3">
+                                <FaBuilding className="text-indigo-600"/> Institute Profile
+                            </h3>
                             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                                 <div>
                                     <label className="block text-xs font-bold text-gray-500 uppercase mb-1">Institute Name</label>
@@ -709,26 +808,26 @@ export default function InstituteDashboard() {
                         <form onSubmit={handleSettingsSave} className="space-y-6">
                             {/* ID Configuration */}
                             <div className="bg-white p-6 rounded-xl shadow-sm border border-gray-200">
-                                <h3 className="text-lg font-bold text-gray-800 mb-4 flex items-center gap-2 border-b pb-3"><FaIdCard className="text-blue-600"/> ID Configuration</h3>
+                                <h3 className="text-lg font-bold text-gray-800 mb-4 flex items-center gap-2 border-b pb-3">
+                                    <FaIdCard className="text-blue-600"/> ID Configuration
+                                </h3>
                                 <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                                     <div>
                                         <label className="block text-sm font-medium text-gray-700 mb-1">Teacher Prefix</label>
-                                        <input value={settings.teacherPrefix} onChange={e=>setSettings({...settings, teacherPrefix: e.target.value.toUpperCase()})} className="w-full p-3 border rounded-lg focus:ring-2 focus:ring-blue-500 outline-none"/>
+                                        <input 
+                                            value={settings.teacherPrefix} 
+                                            onChange={e=>setSettings({...settings, teacherPrefix: e.target.value.toUpperCase()})} 
+                                            className="w-full p-3 border rounded-lg focus:ring-2 focus:ring-blue-500 outline-none"
+                                        />
                                     </div>
                                     <div>
                                         <label className="block text-sm font-medium text-gray-700 mb-1">Psychologist Prefix</label>
-                                        <input value={settings.psychPrefix} onChange={e=>setSettings({...settings, psychPrefix: e.target.value.toUpperCase()})} className="w-full p-3 border rounded-lg focus:ring-2 focus:ring-blue-500 outline-none"/>
+                                        <input 
+                                            value={settings.psychPrefix} 
+                                            onChange={e=>setSettings({...settings, psychPrefix: e.target.value.toUpperCase()})} 
+                                            className="w-full p-3 border rounded-lg focus:ring-2 focus:ring-blue-500 outline-none"
+                                        />
                                     </div>
-                                </div>
-                            </div>
-
-                            {/* Security Defaults */}
-                            <div className="bg-white p-6 rounded-xl shadow-sm border border-gray-200">
-                                <h3 className="text-lg font-bold text-gray-800 mb-4 flex items-center gap-2 border-b pb-3"><FaLock className="text-orange-600"/> Security Defaults</h3>
-                                <div>
-                                    <label className="block text-sm font-medium text-gray-700 mb-1">Default Student Password</label>
-                                    <input value={settings.defaultStudentPass} onChange={e=>setSettings({...settings, defaultStudentPass: e.target.value})} className="w-full p-3 border rounded-lg focus:ring-2 focus:ring-orange-500 outline-none"/>
-                                    <p className="text-xs text-gray-500 mt-2">Used for bulk student uploads (if manual password is not provided).</p>
                                 </div>
                             </div>
 
@@ -758,33 +857,93 @@ export default function InstituteDashboard() {
                             <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4 backdrop-blur-sm animate-fadeIn">
                                 <div className="bg-white p-8 rounded-xl max-w-md w-full shadow-2xl border border-gray-100">
                                     <div className="flex justify-between items-center mb-4">
-                                        <h3 className="text-2xl font-bold text-gray-900">Are you sure?</h3>
-                                        <button onClick={()=>{setShowDeleteModal(false); setDeleteConfirmText('');}} className="text-gray-400 hover:text-gray-600"><FaTimes size={20}/></button>
+                                        <h3 className="text-2xl font-bold text-gray-900">Confirm Account Deletion</h3>
+                                        <button onClick={()=>{ setShowDeleteModal(false); setDeleteConfirmText(''); setDeletePassword(''); }} className="text-gray-400 hover:text-gray-600"><FaTimes size={20}/></button>
                                     </div>
-                                    <p className="text-gray-600 mb-6">This action cannot be undone. This will permanently delete <strong>{user?.name}</strong> and all its data. Type <strong>DELETE</strong> to confirm.</p>
+                                    <p className="text-gray-600 mb-4 text-sm">This action cannot be undone. Type <strong>DELETE</strong> and enter your administrator password to confirm.</p>
                                     
-                                    <div className="mb-6">
+                                    <div className="space-y-3 mb-6">
                                         <input 
                                             className="w-full border-2 border-gray-300 p-3 rounded-lg focus:border-red-500 focus:ring-0 outline-none transition-colors font-mono uppercase text-center tracking-widest font-bold" 
                                             placeholder="DELETE" 
                                             value={deleteConfirmText}
                                             onChange={e=>setDeleteConfirmText(e.target.value)}
                                         />
+                                        <input 
+                                            type="password"
+                                            className="w-full border border-gray-300 p-3 rounded-lg focus:border-red-500 outline-none text-sm" 
+                                            placeholder="Admin account password" 
+                                            value={deletePassword}
+                                            onChange={e=>setDeletePassword(e.target.value)}
+                                        />
                                     </div>
 
                                     <div className="flex gap-3">
-                                        <button onClick={()=>{setShowDeleteModal(false); setDeleteConfirmText('');}} className="flex-1 py-3 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-lg font-bold transition-colors">Cancel</button>
+                                        <button onClick={()=>{ setShowDeleteModal(false); setDeleteConfirmText(''); setDeletePassword(''); }} className="flex-1 py-3 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-lg font-bold transition-colors">Cancel</button>
                                         <button 
                                             onClick={handleDeleteInstitute} 
-                                            disabled={deleteConfirmText !== 'DELETE'} 
-                                            className="flex-1 py-3 bg-red-600 text-white rounded-lg font-bold disabled:opacity-50 disabled:cursor-not-allowed hover:bg-red-700 transition-colors shadow-md"
+                                            disabled={deleteConfirmText !== 'DELETE' || !deletePassword || deleteLoading} 
+                                            className="flex-1 py-3 bg-red-600 text-white rounded-lg font-bold disabled:opacity-50 disabled:cursor-not-allowed hover:bg-red-700 transition-colors shadow-md flex items-center justify-center gap-2"
                                         >
-                                            Confirm Delete
+                                            {deleteLoading ? <FaSpinner className="animate-spin" /> : "Confirm Delete"}
                                         </button>
                                     </div>
                                 </div>
                             </div>
                         )}
+                    </div>
+                )}
+
+                {/* ---------------- ONE-TIME CREDENTIALS MODAL ---------------- */}
+                {showCredentialsModal && (
+                    <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-4 backdrop-blur-sm animate-fadeIn">
+                        <div className="bg-white rounded-2xl max-w-2xl w-full shadow-2xl border border-gray-100 overflow-hidden flex flex-col max-h-[90vh]">
+                            <div className="bg-gradient-to-r from-indigo-700 to-purple-700 text-white p-6 flex justify-between items-start">
+                                <div>
+                                    <h3 className="text-xl font-bold flex items-center gap-2"><FaKey /> Confidential One-Time Credentials</h3>
+                                    <p className="text-xs text-indigo-100 mt-1">Please copy or download these credentials now. For security, they are never shown again.</p>
+                                </div>
+                                <button onClick={() => setShowCredentialsModal(false)} className="text-white/70 hover:text-white"><FaTimes size={20}/></button>
+                            </div>
+
+                            <div className="p-6 overflow-y-auto flex-1">
+                                <table className="w-full text-left text-sm border-collapse">
+                                    <thead>
+                                        <tr className="bg-gray-100 text-gray-600 text-xs uppercase tracking-wider border-b">
+                                            <th className="p-3">Name</th>
+                                            <th className="p-3">USN / Login ID</th>
+                                            <th className="p-3">Access Code / Password</th>
+                                            <th className="p-3">Role</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody className="divide-y divide-gray-100 font-mono">
+                                        {oneTimeCredentials.map((c, i) => (
+                                            <tr key={i} className="hover:bg-gray-50">
+                                                <td className="p-3 font-sans font-medium text-gray-900">{c.name}</td>
+                                                <td className="p-3 text-orange-600 font-bold">{c.usn || c.loginId || '—'}</td>
+                                                <td className="p-3 bg-amber-50 text-indigo-900 font-bold font-mono tracking-wider">{c.accessCode || c.password}</td>
+                                                <td className="p-3 font-sans capitalize text-xs text-gray-500">{c.role}</td>
+                                            </tr>
+                                        ))}
+                                    </tbody>
+                                </table>
+                            </div>
+
+                            <div className="p-4 bg-gray-50 border-t flex justify-between items-center">
+                                <button
+                                    onClick={downloadCredentialsCSV}
+                                    className="bg-indigo-600 hover:bg-indigo-700 text-white font-bold px-5 py-2.5 rounded-xl shadow-sm text-sm flex items-center gap-2 transition-all"
+                                >
+                                    <FaDownload /> Download CSV
+                                </button>
+                                <button
+                                    onClick={() => setShowCredentialsModal(false)}
+                                    className="bg-gray-200 hover:bg-gray-300 text-gray-800 font-bold px-6 py-2.5 rounded-xl text-sm transition-all"
+                                >
+                                    Done
+                                </button>
+                            </div>
+                        </div>
                     </div>
                 )}
             </main>
